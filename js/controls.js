@@ -6,8 +6,9 @@ export class TouchControls {
 
     this.onPass = null;
     this.onShoot = null;
+    this.onResetBall = null;
 
-    this._initJoystick('padMove', 'stickMove', 42, (vec, active) => {
+    this._initJoystick('padMove', 'stickMove', 42, (vec) => {
       this.move.x = vec.x;
       this.move.y = vec.y;
     });
@@ -39,16 +40,16 @@ export class TouchControls {
         dy = (dy / dist) * maxRadius;
       }
 
-      // Zona muerta (deadzone) del 12% para evitar vibraciones
-      const deadzone = maxRadius * 0.12;
+      const deadzone = maxRadius * 0.14;
       let nx = 0;
       let ny = 0;
       let isActive = false;
 
       if (dist > deadzone) {
-        const normalizedMag = Math.min(1, (dist - deadzone) / (maxRadius - deadzone));
-        nx = (dx / dist) * normalizedMag;
-        ny = (-dy / dist) * normalizedMag; // Arriba = +Y
+        const mag = Math.min(1, (dist - deadzone) / (maxRadius - deadzone));
+        nx = (dx / dist) * mag;
+        // En pantalla: arriba es -dy, por lo que ny=+1 significa "hacia adelante/arriba"
+        ny = (-dy / dist) * mag;
         isActive = true;
       }
 
@@ -90,12 +91,14 @@ export class TouchControls {
     const btnPass = document.getElementById('btnPass');
     const btnShoot = document.getElementById('btnShoot');
     const btnSprint = document.getElementById('btnSprint');
+    const btnResetBall = document.getElementById('btnResetBall');
 
-    const bindTap = (el, actionFn) => {
+    const bindTap = (el, fn) => {
+      if (!el) return;
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         el.classList.add('active');
-        if (actionFn) actionFn();
+        if (fn) fn();
       });
       ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
         el.addEventListener(ev, () => el.classList.remove('active'));
@@ -104,19 +107,21 @@ export class TouchControls {
 
     bindTap(btnPass, () => this.onPass && this.onPass());
     bindTap(btnShoot, () => this.onShoot && this.onShoot());
+    bindTap(btnResetBall, () => this.onResetBall && this.onResetBall());
 
-    // Sprint continuo mientras se mantenga presionado
-    btnSprint.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.sprinting = true;
-      btnSprint.classList.add('active');
-    });
-
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
-      btnSprint.addEventListener(ev, () => {
-        this.sprinting = false;
-        btnSprint.classList.remove('active');
+    if (btnSprint) {
+      btnSprint.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.sprinting = true;
+        btnSprint.classList.add('active');
       });
-    });
+
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
+        btnSprint.addEventListener(ev, () => {
+          this.sprinting = false;
+          btnSprint.classList.remove('active');
+        });
+      });
+    }
   }
 }
