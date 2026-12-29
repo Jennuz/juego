@@ -1,3 +1,8 @@
+export const MODEL_URLS = {
+  home: 'https://github.com/Jennuz/juego/releases/download/bodies/pixellabs-glb-3393.glb',
+  away: 'https://github.com/Jennuz/juego/releases/download/bodies/pixellabs-glb-3347.glb'
+};
+
 export class FootballGame {
   constructor(canvas, controls) {
     this.canvas = canvas;
@@ -28,6 +33,11 @@ export class FootballGame {
     this.lastKickTime = 0;
     this.goalCooldown = 0;
 
+    // Estado de posesión / pase para la IA de compañeros
+    this.passTarget = null;
+    this.passTimer = 0;
+    this.aiKickCooldown = 0;
+
     this.playerVel = new BABYLON.Vector3(0, 0, 0);
     this.ballVel = new BABYLON.Vector3(0, 0, 0);
     this.ballRadius = 0.28;
@@ -50,8 +60,8 @@ export class FootballGame {
     this._buildAimIndicator();
     this._setupCamera();
 
-    this.controls.onPass = () => this.kick(16.5, 2.0, true);
-    this.controls.onShoot = () => this.kick(29.0, 6.4, false);
+    this.controls.onPass = () => this.kick(17.5, 1.8, true);
+    this.controls.onShoot = () => this.kick(29.5, 6.2, false);
     this.controls.onResetBall = () => this.resetBallToCenter();
 
     window.addEventListener('resize', () => this.engine.resize());
@@ -60,7 +70,13 @@ export class FootballGame {
   resetBallToCenter() {
     this.ball.position.set(0, this.ballRadius, 0);
     this.ballVel.set(0, 0, 0);
+    this.passTarget = null;
+    this.passTimer = 0;
     this.goalCooldown = 1.2;
+  }
+
+  _setHint(text) {
+    if (this.hintEl) this.hintEl.textContent = text;
   }
 
   _setupLighting() {
@@ -171,7 +187,6 @@ export class FootballGame {
       ]);
     }
 
-    // Vallas publicitarias
     const boardMat = new BABYLON.StandardMaterial('boardMat', this.scene);
     boardMat.diffuseColor = new BABYLON.Color3(0.06, 0.16, 0.30);
     boardMat.emissiveColor = new BABYLON.Color3(0.03, 0.10, 0.18);
@@ -182,7 +197,6 @@ export class FootballGame {
       board.material = boardMat;
     }
 
-    // Arcos
     const postMat = new BABYLON.StandardMaterial('postMat', this.scene);
     postMat.diffuseColor = new BABYLON.Color3(0.97, 0.98, 0.97);
 
@@ -207,7 +221,6 @@ export class FootballGame {
     buildGoal(-50.2, -1);
     buildGoal(50.2, 1);
 
-    // Gradas escalonadas
     const tierColors = [
       new BABYLON.Color3(0.11, 0.19, 0.23),
       new BABYLON.Color3(0.16, 0.25, 0.30),
@@ -230,7 +243,6 @@ export class FootballGame {
       }
     }
 
-    // Torres de iluminación
     const poleMat = new BABYLON.StandardMaterial('poleMat', this.scene);
     poleMat.diffuseColor = new BABYLON.Color3(0.32, 0.38, 0.42);
     const lampMat = new BABYLON.StandardMaterial('lampMat', this.scene);
@@ -251,7 +263,6 @@ export class FootballGame {
   }
 
   _buildCrowd() {
-    // Público ligero con ThinInstances para alto FPS en iPhone
     const seatGeo = BABYLON.MeshBuilder.CreateBox('seatCrowd', { width: 0.65, height: 0.85, depth: 0.65 }, this.scene);
     const seatMat = new BABYLON.StandardMaterial('crowdMat', this.scene);
     seatMat.diffuseColor = new BABYLON.Color3(1, 1, 1);
@@ -275,7 +286,7 @@ export class FootballGame {
         for (let z = -52; z <= 52; z += 2.6) {
           const m = BABYLON.Matrix.Translation(x + (Math.random() - 0.5) * 1.4, y, z + (Math.random() - 0.5) * 0.6);
           matrices.push(m);
-          colors.push(palette[(matrices.length) % palette.length]);
+          colors.push(palette[matrices.length % palette.length]);
         }
       }
     }
@@ -293,6 +304,9 @@ export class FootballGame {
     const { shirtColor, accentColor, shortsColor, skinColor, bootColor, isUser } = options;
     const root = new BABYLON.TransformNode(name, this.scene);
 
+    const visualGroup = new BABYLON.TransformNode(`${name}_placeholder`, this.scene);
+    visualGroup.parent = root;
+
     const kitMat = new BABYLON.StandardMaterial(`${name}_kit`, this.scene);
     kitMat.diffuseColor = shirtColor;
     const accMat = new BABYLON.StandardMaterial(`${name}_acc`, this.scene);
@@ -307,35 +321,29 @@ export class FootballGame {
     const torso = BABYLON.MeshBuilder.CreateCapsule(`${name}_torso`, { radius: 0.31, height: 0.96 }, this.scene);
     torso.position.y = 1.15;
     torso.material = kitMat;
-    torso.parent = root;
+    torso.parent = visualGroup;
 
     const stripe = BABYLON.MeshBuilder.CreateBox(`${name}_stripe`, { width: 0.14, height: 0.92, depth: 0.64 }, this.scene);
     stripe.position.y = 1.15;
     stripe.material = accMat;
-    stripe.parent = root;
+    stripe.parent = visualGroup;
 
     const head = BABYLON.MeshBuilder.CreateSphere(`${name}_head`, { diameter: 0.42 }, this.scene);
     head.position.y = 1.88;
     head.material = skinMat;
-    head.parent = root;
-
-    const hair = BABYLON.MeshBuilder.CreateSphere(`${name}_hair`, { diameter: 0.44, slice: 0.55 }, this.scene);
-    hair.position.y = 1.93;
-    hair.rotation.x = Math.PI * 0.15;
-    hair.material = bootMat;
-    hair.parent = root;
+    head.parent = visualGroup;
 
     const shorts = BABYLON.MeshBuilder.CreateBox(`${name}_shorts`, { width: 0.58, height: 0.34, depth: 0.4 }, this.scene);
     shorts.position.y = 0.68;
     shorts.material = shortMat;
-    shorts.parent = root;
+    shorts.parent = visualGroup;
 
     const legs = [];
     for (const x of [-0.18, 0.18]) {
       const leg = BABYLON.MeshBuilder.CreateCapsule(`${name}_leg_${x}`, { radius: 0.1, height: 0.64 }, this.scene);
       leg.position.set(x, 0.35, 0);
       leg.material = skinMat;
-      leg.parent = root;
+      leg.parent = visualGroup;
 
       const boot = BABYLON.MeshBuilder.CreateBox(`${name}_boot_${x}`, { width: 0.18, height: 0.12, depth: 0.34 }, this.scene);
       boot.position.set(0, -0.34, 0.08);
@@ -345,7 +353,6 @@ export class FootballGame {
       legs.push(leg);
     }
 
-    // Sombra / anillo indicador bajo el jugador
     const ring = BABYLON.MeshBuilder.CreateDisc(`${name}_ring`, { radius: isUser ? 0.78 : 0.55, tessellation: 24 }, this.scene);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.04;
@@ -361,7 +368,17 @@ export class FootballGame {
     this.shadowGenerator.addShadowCaster(torso);
     this.shadowGenerator.addShadowCaster(head);
 
-    return { root, legs, homePos: new BABYLON.Vector3(0, 0, 0), vel: new BABYLON.Vector3(0, 0, 0) };
+    return {
+      name,
+      root,
+      placeholder: visualGroup,
+      legs,
+      ring,
+      ringMat,
+      homePos: new BABYLON.Vector3(0, 0, 0),
+      vel: new BABYLON.Vector3(0, 0, 0),
+      usingGlb: false
+    };
   }
 
   _buildSquads() {
@@ -381,13 +398,11 @@ export class FootballGame {
       bootColor: new BABYLON.Color3(0.95, 0.95, 0.95)
     };
 
-    // Jugador principal (Local)
     this.playerEntity = this._createCharacterMesh('user_player', { ...homeStyle, isUser: true });
     this.player = this.playerEntity.root;
     this.legs = this.playerEntity.legs;
     this.player.position.set(0, 0, 14);
 
-    // 4 compañeros con IA
     const mateCoords = [
       [-14, 22], [14, 22], [-10, 2], [12, 4]
     ];
@@ -398,7 +413,6 @@ export class FootballGame {
       this.teammates.push(ent);
     });
 
-    // 5 rivales + 1 portero
     const oppCoords = [
       [-12, -8], [12, -8], [0, -18], [-16, -28], [16, -28]
     ];
@@ -419,6 +433,78 @@ export class FootballGame {
     });
     this.keeper.root.position.set(0, 0, -47.5);
     this.keeper.homePos = new BABYLON.Vector3(0, 0, -47.5);
+  }
+
+  _splitUrl(url) {
+    const parsed = new URL(url);
+    const idx = parsed.pathname.lastIndexOf('/');
+    return {
+      rootUrl: `${parsed.origin}${parsed.pathname.substring(0, idx + 1)}`,
+      fileName: parsed.pathname.substring(idx + 1)
+    };
+  }
+
+  _attachContainerToEntity(container, entity) {
+    const clone = container.instantiateModelsToScene((n) => `${entity.name}_${n}`, true);
+    const modelRoot = clone.rootNodes[0];
+
+    // Oculta placeholder geométrico y conserva el anillo inferior
+    entity.placeholder.setEnabled(false);
+    entity.usingGlb = true;
+
+    modelRoot.parent = entity.root;
+    modelRoot.position.set(0, 0, 0);
+
+    // Normaliza la altura a ~1.85m
+    modelRoot.computeWorldMatrix(true);
+    let minY = Infinity;
+    let maxY = -Infinity;
+    modelRoot.getChildMeshes(false).forEach((m) => {
+      const bb = m.getBoundingInfo().boundingBox;
+      if (bb.minimumWorld.y < minY) minY = bb.minimumWorld.y;
+      if (bb.maximumWorld.y > maxY) maxY = bb.maximumWorld.y;
+    });
+    const height = Math.max(0.01, maxY - minY);
+    const scale = 1.85 / height;
+    modelRoot.scaling.setAll(scale);
+
+    // Si el modelo trae animaciones, reproduce la primera en bucle
+    if (clone.animationGroups && clone.animationGroups.length > 0) {
+      clone.animationGroups[0].start(true);
+    }
+
+    modelRoot.getChildMeshes(false).forEach((m) => {
+      this.shadowGenerator.addShadowCaster(m);
+    });
+  }
+
+  async loadTeamModels() {
+    this._setHint('DESCARGANDO MODELOS 3D DE LOS EQUIPOS…');
+
+    const loadTeam = async (url, entities, label) => {
+      try {
+        const { rootUrl, fileName } = this._splitUrl(url);
+        const container = await BABYLON.SceneLoader.LoadAssetContainerAsync(rootUrl, fileName, this.scene);
+        entities.forEach((ent) => this._attachContainerToEntity(container, ent));
+        return true;
+      } catch (err) {
+        console.warn(`No se pudo cargar modelo ${label} (CORS o red):`, err);
+        return false;
+      }
+    };
+
+    const [okHome, okAway] = await Promise.all([
+      loadTeam(MODEL_URLS.home, [this.playerEntity, ...this.teammates], 'LOCAL'),
+      loadTeam(MODEL_URLS.away, [...this.opponents, this.keeper], 'RIVAL')
+    ]);
+
+    if (okHome && okAway) {
+      this._setHint('MODELOS 3D LISTOS · PASA A TUS COMPAÑEROS');
+    } else if (okHome || okAway) {
+      this._setHint('CARGADO UN EQUIPO 3D · EL OTRO USA PROVISIONAL');
+    } else {
+      this._setHint('IZQ: MOVER · DER: APUNTAR (CORS BLOQUEÓ .GLB EXTERNO)');
+    }
   }
 
   _buildBall() {
@@ -449,22 +535,39 @@ export class FootballGame {
     this.camera.setTarget(new BABYLON.Vector3(0, 1, 10));
   }
 
-  // Convierte el joystick a vectores REALES de la cámara en el plano XZ
   _cameraRelativeDir(jx, jy) {
     const camForward = this.camera.getForwardRay().direction;
     camForward.y = 0;
-    if (camForward.lengthSquared() < 0.0001) {
-      camForward.set(0, 0, -1);
-    } else {
-      camForward.normalize();
-    }
+    if (camForward.lengthSquared() < 0.0001) camForward.set(0, 0, -1);
+    else camForward.normalize();
 
+    // En sistema left-handed de Babylon, Cross(Y, Forward) apunta a la derecha en pantalla
     const camRight = BABYLON.Vector3.Cross(BABYLON.Axis.Y, camForward).normalize();
-    // En sistema left-handed de Babylon, Cross(Y, Forward) apunta a la derecha en pantalla.
-    // Si notas que sigue invertido, cambia el signo de camRight aquí abajo:
     const dir = camRight.scale(jx).add(camForward.scale(jy));
     if (dir.lengthSquared() > 1) dir.normalize();
     return dir;
+  }
+
+  _selectBestPassTarget(passDir) {
+    let bestMate = null;
+    let bestScore = -Infinity;
+
+    for (const mate of this.teammates) {
+      const toMate = mate.root.position.subtract(this.ball.position);
+      toMate.y = 0;
+      const dist = toMate.length();
+      if (dist < 2.0 || dist > 38) continue;
+
+      const dot = BABYLON.Vector3.Dot(toMate.normalize(), passDir);
+      if (dot > 0.35) {
+        const score = dot * 20 - dist * 0.35;
+        if (score > bestScore) {
+          bestScore = score;
+          bestMate = mate;
+        }
+      }
+    }
+    return bestMate;
   }
 
   kick(power, loft, isPass) {
@@ -481,7 +584,6 @@ export class FootballGame {
     if (this.controls.aim.active) {
       dir = this._cameraRelativeDir(this.controls.aim.x, this.controls.aim.y).normalize();
     } else if (isPass && this.teammates.length > 0) {
-      // Pase asistido suave hacia el compañero más adelantado si no apuntas con el joystick derecho
       const targetMate = this.teammates.reduce((best, cur) =>
         cur.root.position.z < best.root.position.z ? cur : best
       );
@@ -495,6 +597,14 @@ export class FootballGame {
     this.ballVel.x = dir.x * power;
     this.ballVel.z = dir.z * power;
     this.ballVel.y = loft;
+
+    if (isPass) {
+      this.passTarget = this._selectBestPassTarget(dir);
+      this.passTimer = this.passTarget ? 3.2 : 0;
+    } else {
+      this.passTarget = null;
+      this.passTimer = 0;
+    }
   }
 
   start() {
@@ -506,7 +616,13 @@ export class FootballGame {
   }
 
   _updateAI(dt) {
-    // Portero rival sigue X del balón dentro del área
+    if (this.aiKickCooldown > 0) this.aiKickCooldown = Math.max(0, this.aiKickCooldown - dt);
+    if (this.passTimer > 0) {
+      this.passTimer -= dt;
+      if (this.passTimer <= 0) this.passTarget = null;
+    }
+
+    // Portero rival
     if (this.keeper) {
       const targetX = BABYLON.Scalar.Clamp(this.ball.position.x * 0.55, -3.3, 3.3);
       this.keeper.root.position.x = BABYLON.Scalar.Lerp(this.keeper.root.position.x, targetX, Math.min(1, dt * 5));
@@ -514,52 +630,99 @@ export class FootballGame {
 
       const distKeeper = BABYLON.Vector3.Distance(this.keeper.root.position, this.ball.position);
       if (distKeeper < 1.35 && this.ball.position.y < 2.2) {
-        this.ballVel.set((Math.random() - 0.5) * 8, 5.5, 16.5);
+        this.ballVel.set((Math.random() - 0.5) * 8, 5.5, 17.5);
+        this.passTarget = null;
       }
     }
 
-    // Compañeros mantienen posición relativa y apoyan
+    // Compañeros con IA: buscar pase, conducir, rematar o devolver
     for (const mate of this.teammates) {
-      const target = mate.homePos.clone();
-      target.z = BABYLON.Scalar.Clamp(this.player.position.z + (mate.homePos.z - 14) * 0.55, -42, 42);
-      const delta = target.subtract(mate.root.position);
+      const isReceiver = this.passTarget === mate;
+      const toBall = this.ball.position.subtract(mate.root.position);
+      toBall.y = 0;
+      const distBall = toBall.length();
+
+      // Ilumina el anillo si este compañero va a buscar tu pase
+      mate.ringMat.emissiveColor = isReceiver
+        ? new BABYLON.Color3(0.22, 0.74, 0.97)
+        : new BABYLON.Color3(0.1, 0.14, 0.12);
+      mate.ringMat.alpha = isReceiver ? 0.85 : 0.25;
+
+      let targetPos;
+      let moveSpeed = 4.6;
+
+      if (isReceiver || (distBall < 10.5 && this.ball.position.z < mate.root.position.z + 6)) {
+        // Corre a buscar el balón / pase
+        targetPos = this.ball.position.clone();
+        moveSpeed = isReceiver ? 7.8 : 6.2;
+      } else {
+        // Se desmarca acompañando la jugada hacia el arco rival
+        targetPos = mate.homePos.clone();
+        targetPos.z = BABYLON.Scalar.Clamp(this.player.position.z + (mate.homePos.z - 14) * 0.65, -42, 40);
+      }
+
+      const delta = targetPos.subtract(mate.root.position);
       delta.y = 0;
-      if (delta.length() > 1.2) {
-        delta.normalize().scaleInPlace(4.4);
-        mate.root.position.addInPlace(delta.scale(dt));
-        mate.root.rotation.y = Math.atan2(delta.x, delta.z);
-        const p = performance.now() * 0.009;
-        mate.legs[0].rotation.x = Math.sin(p) * 0.4;
-        mate.legs[1].rotation.x = -Math.sin(p) * 0.4;
+      if (delta.length() > 0.9) {
+        const dir = delta.normalize();
+        mate.root.position.addInPlace(dir.scale(moveSpeed * dt));
+        mate.root.rotation.y = Math.atan2(dir.x, dir.z);
+
+        if (!mate.usingGlb) {
+          const p = performance.now() * 0.011;
+          mate.legs[0].rotation.x = Math.sin(p) * 0.5;
+          mate.legs[1].rotation.x = -Math.sin(p) * 0.5;
+        }
+      }
+
+      // Cuando el compañero llega al balón: remata al arco o te la devuelve
+      if (distBall < 1.35 && this.ball.position.y < 1.1 && this.aiKickCooldown <= 0 && (performance.now() - this.lastKickTime) > 350) {
+        this.aiKickCooldown = 0.7;
+        this.passTarget = null;
+
+        if (mate.root.position.z < -18) {
+          // Está cerca del arco rival -> Disparo directo
+          const goalTarget = new BABYLON.Vector3((Math.random() - 0.5) * 4.5, 0, -50);
+          const shotDir = goalTarget.subtract(this.ball.position).normalize();
+          this.ballVel.set(shotDir.x * 24, 3.8, shotDir.z * 24);
+          this._setHint('¡TU COMPAÑERO DISPARÓ AL ARCO!');
+        } else {
+          // Está lejos -> Devuelve pase hacia ti
+          const backDir = this.player.position.subtract(this.ball.position);
+          backDir.y = 0;
+          backDir.normalize();
+          this.ballVel.set(backDir.x * 15, 1.5, backDir.z * 15);
+          this._setHint('¡PASE DE VUELTA DE TU COMPAÑERO!');
+        }
       }
     }
 
-    // Rivales presionan de forma moderada
+    // Rivales presionan y despejan
     for (const opp of this.opponents) {
       const toBall = this.ball.position.subtract(opp.root.position);
       toBall.y = 0;
       const dist = toBall.length();
-      let target = opp.homePos.clone();
-      if (dist < 16) {
-        target = this.ball.position.clone();
-      }
+      const target = dist < 16 ? this.ball.position.clone() : opp.homePos.clone();
+
       const delta = target.subtract(opp.root.position);
       delta.y = 0;
       if (delta.length() > 1.0) {
-        delta.normalize().scaleInPlace(dist < 16 ? 4.8 : 3.2);
-        opp.root.position.addInPlace(delta.scale(dt));
-        opp.root.rotation.y = Math.atan2(delta.x, delta.z);
-        const p = performance.now() * 0.01;
-        opp.legs[0].rotation.x = Math.sin(p) * 0.45;
-        opp.legs[1].rotation.x = -Math.sin(p) * 0.45;
+        const dir = delta.normalize();
+        opp.root.position.addInPlace(dir.scale((dist < 16 ? 4.9 : 3.2) * dt));
+        opp.root.rotation.y = Math.atan2(dir.x, dir.z);
+
+        if (!opp.usingGlb) {
+          const p = performance.now() * 0.01;
+          opp.legs[0].rotation.x = Math.sin(p) * 0.45;
+          opp.legs[1].rotation.x = -Math.sin(p) * 0.45;
+        }
       }
 
-      // Quite limpio si toca el balón
-      if (dist < 1.05 && this.ball.position.y < 0.9 && (performance.now() - this.lastKickTime) > 450) {
+      if (dist < 1.1 && this.ball.position.y < 0.9 && this.aiKickCooldown <= 0 && (performance.now() - this.lastKickTime) > 450) {
+        this.aiKickCooldown = 0.7;
+        this.passTarget = null;
         const clearDir = new BABYLON.Vector3((Math.random() - 0.5) * 0.8, 0, 1).normalize();
-        this.ballVel.x = clearDir.x * 11;
-        this.ballVel.z = clearDir.z * 11;
-        this.ballVel.y = 2.2;
+        this.ballVel.set(clearDir.x * 12, 2.2, clearDir.z * 12);
       }
     }
   }
@@ -567,7 +730,6 @@ export class FootballGame {
   _update(dt) {
     if (this.goalCooldown > 0) this.goalCooldown = Math.max(0, this.goalCooldown - dt);
 
-    // Cronómetro
     this.seconds += dt;
     if (this.seconds >= 1) {
       this.seconds -= 1;
@@ -577,7 +739,7 @@ export class FootballGame {
       this.clockEl.textContent = `${m}:${s}`;
     }
 
-    // 1. Movimiento relativo a la cámara
+    // 1. Movimiento jugador principal
     const desiredDir = this._cameraRelativeDir(this.controls.move.x, this.controls.move.y);
     const maxSpeed = this.controls.sprinting ? 11.8 : 7.0;
     const desiredVel = desiredDir.scale(maxSpeed);
@@ -591,11 +753,13 @@ export class FootballGame {
     const speed = Math.hypot(this.playerVel.x, this.playerVel.z);
     if (speed > 0.35) {
       this.player.rotation.y = Math.atan2(this.playerVel.x, this.playerVel.z);
-      const freq = this.controls.sprinting ? 15 : 10;
-      const phase = performance.now() * 0.001 * freq;
-      this.legs[0].rotation.x = Math.sin(phase) * 0.55;
-      this.legs[1].rotation.x = -Math.sin(phase) * 0.55;
-    } else {
+      if (!this.playerEntity.usingGlb) {
+        const freq = this.controls.sprinting ? 15 : 10;
+        const phase = performance.now() * 0.001 * freq;
+        this.legs[0].rotation.x = Math.sin(phase) * 0.55;
+        this.legs[1].rotation.x = -Math.sin(phase) * 0.55;
+      }
+    } else if (!this.playerEntity.usingGlb) {
       this.legs[0].rotation.x *= 0.85;
       this.legs[1].rotation.x *= 0.85;
     }
@@ -614,10 +778,10 @@ export class FootballGame {
       this.ballVel.z = BABYLON.Scalar.Lerp(this.ballVel.z, pull.z * 11.5 + this.playerVel.z * 0.7, Math.min(1, dt * 13));
     }
 
-    // 3. IA de compañeros, rivales y portero
+    // 3. IA
     this._updateAI(dt);
 
-    // 4. Física del balón
+    // 4. Física balón
     this.ball.position.addInPlace(this.ballVel.scale(dt));
     this.ball.rotation.x += this.ballVel.z * dt * 1.8;
     this.ball.rotation.z -= this.ballVel.x * dt * 1.8;
@@ -649,21 +813,19 @@ export class FootballGame {
       this.ballVel.z *= -0.65;
     }
 
-    // Gol arco rival (-Z)
     if (this.goalCooldown <= 0 && this.ball.position.z < -49.6 && Math.abs(this.ball.position.x) < 3.6 && this.ball.position.y < 2.45) {
       this.scoreHome += 1;
       this.scoreEl.textContent = `${this.scoreHome} — ${this.scoreAway}`;
       this.resetBallToCenter();
     }
 
-    // Gol arco propio (+Z)
     if (this.goalCooldown <= 0 && this.ball.position.z > 49.6 && Math.abs(this.ball.position.x) < 3.6 && this.ball.position.y < 2.45) {
       this.scoreAway += 1;
       this.scoreEl.textContent = `${this.scoreHome} — ${this.scoreAway}`;
       this.resetBallToCenter();
     }
 
-    // 5. Indicador de apuntado
+    // 5. Flecha de apuntado
     if (this.controls.aim.active && distToBall < 4.8) {
       const aimDir = this._cameraRelativeDir(this.controls.aim.x, this.controls.aim.y).normalize();
       const aimAngle = Math.atan2(aimDir.x, aimDir.z);
@@ -678,7 +840,7 @@ export class FootballGame {
       this.aimArrow.isVisible = false;
     }
 
-    // 6. Cámara Broadcast3D
+    // 6. Cámara broadcast3d
     const focusX = BABYLON.Scalar.Lerp(this.player.position.x, this.ball.position.x, 0.35);
     const focusZ = BABYLON.Scalar.Lerp(this.player.position.z, this.ball.position.z, 0.35);
     const targetCamPos = new BABYLON.Vector3(focusX * 0.85, 12.2, focusZ + 18.5);
