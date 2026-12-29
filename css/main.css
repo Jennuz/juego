@@ -1,6 +1,6 @@
 :root {
   --lime: #c8ff45;
-  --accent: #38bdf8;
+  --sky: #38bdf8;
   --glass: rgba(5, 13, 11, 0.72);
   --line: rgba(255, 255, 255, 0.18);
 }
@@ -10,6 +10,7 @@
   -webkit-tap-highlight-color: transparent;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 html, body {
@@ -35,10 +36,9 @@ html, body {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.4) 0%, transparent 20%, transparent 72%, rgba(0, 0, 0, 0.35) 100%);
+  background: linear-gradient(180deg, rgba(0,0,0,.42) 0%, transparent 22%, transparent 72%, rgba(0,0,0,.38) 100%);
 }
 
-/* HUD Superior */
 .topbar {
   position: fixed;
   top: max(10px, env(safe-area-inset-top));
@@ -50,9 +50,16 @@ html, body {
   pointer-events: none;
 }
 
+.brand-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
 .brand {
   font-size: 10px;
-  letter-spacing: 0.2em;
+  letter-spacing: .2em;
   font-weight: 900;
   color: var(--lime);
   text-shadow: 0 2px 8px #000;
@@ -61,8 +68,26 @@ html, body {
 .subtitle {
   font-size: 8px;
   color: #d2ddd6;
-  margin-top: 3px;
-  letter-spacing: 0.12em;
+  letter-spacing: .12em;
+}
+
+.mini-btn {
+  pointer-events: auto;
+  background: rgba(7, 18, 14, 0.78);
+  color: #e6f2ea;
+  border: 1px solid rgba(255,255,255,0.22);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .12em;
+  cursor: pointer;
+}
+
+.mini-btn:active {
+  transform: scale(0.95);
+  border-color: var(--lime);
+  color: var(--lime);
 }
 
 .status {
@@ -78,7 +103,7 @@ html, body {
 .status small {
   display: block;
   font-size: 8px;
-  letter-spacing: 0.16em;
+  letter-spacing: .16em;
   color: #a9b7af;
 }
 
@@ -89,34 +114,25 @@ html, body {
   margin: 2px 0;
 }
 
-.score span {
-  font-size: 11px;
-  font-weight: 800;
-}
-
-.score b {
-  color: var(--lime);
-  font-size: 17px;
-  letter-spacing: 0.06em;
-}
+.score span { font-size: 11px; font-weight: 800; }
+.score b { color: var(--lime); font-size: 17px; letter-spacing: .06em; }
 
 .hint {
   position: fixed;
-  top: max(14px, env(safe-area-inset-top));
+  top: max(12px, env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   font-size: 9px;
-  letter-spacing: 0.14em;
+  letter-spacing: .13em;
   color: #e5eee8;
-  background: rgba(0, 0, 0, 0.42);
+  background: rgba(0,0,0,.44);
   padding: 6px 12px;
   border-radius: 20px;
   white-space: nowrap;
   pointer-events: none;
-  border: 1px solid rgba(255,255,255,0.1);
+  border: 1px solid rgba(255,255,255,.12);
 }
 
-/* Controles Inferiores */
 .bottom {
   position: fixed;
   left: max(18px, env(safe-area-inset-left));
@@ -135,7 +151,6 @@ html, body {
   pointer-events: none;
 }
 
-/* Joysticks */
 .pad {
   width: 128px;
   height: 128px;
@@ -153,22 +168,22 @@ html, body {
   position: absolute;
   inset: 6px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(8, 18, 14, 0.34);
+  border: 1px solid rgba(255,255,255,.28);
+  background: rgba(8,18,14,.36);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  box-shadow: inset 0 0 24px rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 24px rgba(255,255,255,.05);
 }
 
 .aim-base {
-  border-color: rgba(56, 189, 248, 0.45);
-  background: rgba(6, 22, 30, 0.36);
+  border-color: rgba(56,189,248,.48);
+  background: rgba(6,22,30,.38);
 }
 
 .pad-base::before, .pad-base::after {
   content: "";
   position: absolute;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255,255,255,.14);
 }
 
 .pad-base::before { width: 1px; top: 12px; bottom: 12px; left: 50%; }
@@ -181,8 +196,8 @@ html, body {
   text-align: center;
   font-size: 8px;
   font-weight: 800;
-  letter-spacing: 0.16em;
-  color: rgba(255,255,255,0.65);
+  letter-spacing: .16em;
+  color: rgba(255,255,255,.68);
   pointer-events: none;
 }
 
@@ -192,22 +207,21 @@ html, body {
   height: 50px;
   left: 50%;
   top: 50%;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%,-50%);
   border-radius: 50%;
-  background: linear-gradient(145deg, rgba(235, 255, 240, 0.92), rgba(132, 160, 144, 0.72));
-  border: 2px solid rgba(255, 255, 255, 0.75);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+  background: linear-gradient(145deg, rgba(235,255,240,.92), rgba(132,160,144,.75));
+  border: 2px solid rgba(255,255,255,.78);
+  box-shadow: 0 4px 16px rgba(0,0,0,.55);
   pointer-events: none;
 }
 
 .aim-stick {
   width: 44px;
   height: 44px;
-  background: linear-gradient(145deg, rgba(186, 230, 253, 0.92), rgba(56, 189, 248, 0.72));
-  border-color: rgba(224, 242, 254, 0.85);
+  background: linear-gradient(145deg, rgba(186,230,253,.92), rgba(56,189,248,.76));
+  border-color: rgba(224,242,254,.88);
 }
 
-/* Botones de Acción */
 .actions {
   display: grid;
   grid-template-columns: repeat(2, 58px);
@@ -220,21 +234,21 @@ html, body {
   width: 58px;
   height: 58px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(7, 18, 14, 0.76);
+  border: 1px solid rgba(255,255,255,.35);
+  background: rgba(7,18,14,.78);
   color: #fff;
   font-size: 8px;
   font-weight: 900;
-  letter-spacing: 0.08em;
+  letter-spacing: .08em;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 4px 16px rgba(0,0,0,.5);
   touch-action: none;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  transition: transform 0.08s ease;
+  transition: transform .08s ease;
 }
 
 .action.primary {
@@ -247,19 +261,9 @@ html, body {
   grid-row: 1 / span 2;
 }
 
-.action.active {
-  transform: scale(0.92);
-  filter: brightness(1.22);
-}
+.action.active { transform: scale(.92); filter: brightness(1.22); }
+.action em { font-style: normal; font-size: 16px; line-height: 1.1; margin-bottom: 1px; }
 
-.action em {
-  font-style: normal;
-  font-size: 16px;
-  line-height: 1.1;
-  margin-bottom: 1px;
-}
-
-/* Pantalla de carga */
 #loading {
   position: fixed;
   inset: 0;
@@ -267,14 +271,13 @@ html, body {
   place-items: center;
   background: #07130f;
   z-index: 20;
-  transition: opacity 0.45s ease;
+  transition: opacity .45s ease;
 }
 
 .loadbox { text-align: center; }
-.loadbox b { display: block; color: var(--lime); letter-spacing: 0.22em; font-size: 14px; }
-.loadbox span { font-size: 10px; color: #9fb0a5; letter-spacing: 0.14em; }
+.loadbox b { display: block; color: var(--lime); letter-spacing: .22em; font-size: 14px; }
+.loadbox span { font-size: 10px; color: #9fb0a5; letter-spacing: .14em; }
 
-/* Aviso de orientación vertical */
 #rotate {
   display: none;
   position: fixed;
