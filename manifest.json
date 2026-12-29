@@ -3,6 +3,7 @@
   "short_name": "FootballMatch",
   "description": "Videojuego de fútbol 3D para celular con controles táctiles duales.",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#07130f",
