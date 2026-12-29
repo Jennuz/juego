@@ -8,9 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Football Match">
   <link rel="manifest" href="manifest.json">
-  <title>Football Match — Prototype 0.2</title>
+  <title>Football Match — Prototype 0.3</title>
   <link rel="stylesheet" href="css/main.css">
-  <!-- Babylon.js + cargador glTF/GLB -->
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
 </head>
@@ -21,14 +20,14 @@
   <div id="loading">
     <div class="loadbox">
       <b>FOOTBALL MATCH</b>
-      <span>INICIALIZANDO BABYLON.JS (v0.2)…</span>
+      <span id="loadText">INICIALIZANDO ESTADIO 3D…</span>
     </div>
   </div>
 
   <div class="topbar">
     <div class="brand-wrap">
       <div class="brand">FM // BABYLON ENGINE</div>
-      <div class="subtitle">PROTOTYPE 0.2 · BROADCAST3D</div>
+      <div class="subtitle">PROTOTYPE 0.3 · BROADCAST3D</div>
       <button class="mini-btn" id="btnResetBall" type="button">BALÓN AL CENTRO</button>
     </div>
 
@@ -43,7 +42,7 @@
     </div>
   </div>
 
-  <div class="hint" id="hint">IZQ: MOVER · DER: APUNTAR · ACÉRCATE AL BALÓN</div>
+  <div class="hint" id="hint">IZQ: MOVER · DER: APUNTAR · PASA A TUS COMPAÑEROS</div>
 
   <div class="bottom">
     <div class="pad" id="padMove">
