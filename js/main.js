@@ -8,13 +8,16 @@ window.addEventListener('DOMContentLoaded', () => {
 
   game.start();
 
+  // Quita la pantalla de carga de inmediato y descarga los .glb en segundo plano
   const loading = document.getElementById('loading');
   if (loading) {
     setTimeout(() => {
       loading.style.opacity = '0';
       setTimeout(() => loading.remove(), 450);
-    }, 500);
+    }, 450);
   }
+
+  game.loadTeamModels();
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
