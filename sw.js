@@ -1,4 +1,4 @@
-const CACHE_NAME = 'football-match-v0.3.0';
+const CACHE_NAME = 'football-match-v0.3.1';
 const ASSETS = [
   './',
   './index.html',
@@ -27,6 +27,9 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+
+  // No cachear archivos .glb pesados en el Service Worker
+  if (event.request.url.endsWith('.glb')) return;
 
   event.respondWith(
     fetch(event.request)
