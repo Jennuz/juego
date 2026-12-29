@@ -8,14 +8,14 @@ window.addEventListener('DOMContentLoaded', () => {
 
   game.start();
 
-  // Ocultar pantalla de carga suavemente
   const loading = document.getElementById('loading');
-  setTimeout(() => {
-    loading.style.opacity = '0';
-    setTimeout(() => loading.remove(), 450);
-  }, 600);
+  if (loading) {
+    setTimeout(() => {
+      loading.style.opacity = '0';
+      setTimeout(() => loading.remove(), 450);
+    }, 500);
+  }
 
-  // Registrar Service Worker para PWA en GitHub Pages / iPhone
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
