@@ -10,7 +10,6 @@
   <link rel="manifest" href="manifest.json">
   <title>Football Match — Prototype 0.2</title>
   <link rel="stylesheet" href="css/main.css">
-  <!-- Babylon.js CDN -->
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
 </head>
 <body>
@@ -20,16 +19,17 @@
   <div id="loading">
     <div class="loadbox">
       <b>FOOTBALL MATCH</b>
-      <span>CARGANDO MOTOR BABYLON.JS (v0.2)…</span>
+      <span>INICIALIZANDO BABYLON.JS (v0.2)…</span>
     </div>
   </div>
 
-  <!-- HUD Superior -->
   <div class="topbar">
-    <div>
+    <div class="brand-wrap">
       <div class="brand">FM // BABYLON ENGINE</div>
       <div class="subtitle">PROTOTYPE 0.2 · BROADCAST3D</div>
+      <button class="mini-btn" id="btnResetBall" type="button">BALÓN AL CENTRO</button>
     </div>
+
     <div class="status">
       <small>AMISTOSO · DEMO</small>
       <div class="score">
@@ -43,22 +43,20 @@
 
   <div class="hint" id="hint">IZQ: MOVER · DER: APUNTAR · ACÉRCATE AL BALÓN</div>
 
-  <!-- Controles Táctiles Inferiores -->
   <div class="bottom">
-    <!-- Joystick Izquierdo (Movimiento) -->
     <div class="pad" id="padMove">
       <div class="pad-base"></div>
       <div class="pad-label">MOVER</div>
       <div class="stick" id="stickMove"></div>
     </div>
 
-    <!-- Grupo Derecho: Botones de acción + Joystick de Apuntado -->
     <div class="right-cluster">
       <div class="actions">
-        <button class="action" id="btnPass"><em>➤</em>PASE</button>
-        <button class="action" id="btnSprint"><em>»</em>SPRINT</button>
-        <button class="action primary" id="btnShoot"><em>⚽</em>TIRO</button>
+        <button class="action" id="btnPass" type="button"><em>➤</em>PASE</button>
+        <button class="action" id="btnSprint" type="button"><em>»</em>SPRINT</button>
+        <button class="action primary" id="btnShoot" type="button"><em>⚽</em>TIRO</button>
       </div>
+
       <div class="pad pad-aim" id="padAim">
         <div class="pad-base aim-base"></div>
         <div class="pad-label">APUNTAR</div>
@@ -69,8 +67,8 @@
 
   <div id="rotate">
     <div>
-      <b style="color:var(--lime); font-size:18px; letter-spacing:0.15em;">GIRA TU IPHONE</b>
-      <p style="color:#a9b7af; margin-top:10px; font-size:13px;">Juega en orientación horizontal para aprovechar la cámara broadcast3d y los dos joysticks.</p>
+      <b style="color:var(--lime);font-size:18px;letter-spacing:.15em;">GIRA TU TELÉFONO</b>
+      <p style="color:#a9b7af;margin-top:10px;font-size:13px;">Usa orientación horizontal para la cámara broadcast3d y los dos joysticks.</p>
     </div>
   </div>
 
