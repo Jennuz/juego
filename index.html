@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Football Match">
   <link rel="manifest" href="manifest.json">
-  <title>Football Match — Prototype 0.8</title>
+  <title>Football Match — Prototype 0.9</title>
   <link rel="stylesheet" href="css/main.css">
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
@@ -27,16 +27,16 @@
   <div class="topbar">
     <div class="brand-wrap">
       <div class="brand">FM // BABYLON ENGINE</div>
-      <div class="subtitle">PROTOTYPE 0.8 · BROADCAST3D</div>
+      <div class="subtitle">PROTOTYPE 0.9 · BROADCAST3D</div>
       <button class="mini-btn" id="btnPause" type="button">❚❚ PAUSA</button>
     </div>
 
     <div class="status">
-      <small>AMISTOSO</small>
+      <small id="matchKind">AMISTOSO</small>
       <div class="score">
-        <span>LOCAL</span>
+        <span>ÓXIDO</span>
         <b id="score">0 — 0</b>
-        <span>VISITA</span>
+        <span id="nameAway">VOLTIOS</span>
       </div>
       <small id="clock">1T 00:00</small>
     </div>
@@ -45,6 +45,7 @@
   <div class="hint" id="hint"></div>
   <div id="banner"></div>
   <div id="power"><i></i></div>
+  <div id="replayTag">● REPETICIÓN <small>TOCA PARA SALTAR</small></div>
   <div id="fade"></div>
 
   <div class="bottom">
@@ -70,17 +71,24 @@
   </div>
 
   <div id="overlay">
+    <div id="confetti"></div>
     <div class="panel">
       <h1 id="overlayTitle">FOOTBALL MATCH</h1>
       <p id="overlayText"></p>
       <div id="overlayStats"></div>
-      <button class="play" id="btnPlay" type="button">JUGAR</button>
+      <div id="bracket"></div>
+      <div class="main-actions">
+        <button class="play" id="btnPlay" type="button">AMISTOSO</button>
+        <button class="play alt" id="btnCup" type="button">TORNEO</button>
+      </div>
       <div class="options">
+        <button class="mini-btn" id="optRival" type="button"></button>
         <button class="mini-btn" id="optLevel" type="button"></button>
         <button class="mini-btn" id="optLength" type="button"></button>
         <button class="mini-btn" id="optCamera" type="button"></button>
         <button class="mini-btn" id="optSound" type="button"></button>
         <button class="mini-btn" id="btnCenter" type="button" hidden>BALÓN AL CENTRO</button>
+        <button class="mini-btn" id="btnNewCup" type="button" hidden>EMPEZAR DE NUEVO</button>
         <button class="mini-btn" id="btnQuit" type="button" hidden>SALIR AL MENÚ</button>
       </div>
       <p class="keys">TECLADO · WASD O FLECHAS: MOVER · J: PASE O CAMBIAR · K: TIRO (MANTENER PARA MÁS FUERZA) O BARRIDA · SHIFT: SPRINT · ESC: PAUSA</p>

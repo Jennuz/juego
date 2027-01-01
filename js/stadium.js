@@ -56,6 +56,21 @@ export class Stadium {
     this.cheer = 4;
   }
 
+  /** Viste a la hinchada visitante con los colores del rival. */
+  setAwayFans(hexes) {
+    const colors = hexes.map(C3);
+    for (const mesh of this.crowd) {
+      if (!mesh.fanAway.length) continue;
+      for (const at of mesh.fanAway) {
+        const c = colors[Math.floor(Math.random() * colors.length)];
+        mesh.fanColors[at] = c.r;
+        mesh.fanColors[at + 1] = c.g;
+        mesh.fanColors[at + 2] = c.b;
+      }
+      mesh.thinInstanceBufferUpdated('color');
+    }
+  }
+
   /** Para teléfonos lentos: deja la mitad del público. */
   reduceDetail() {
     this.crowd.forEach((m, i) => { if (i % 2) m.setEnabled(false); });
@@ -271,7 +286,7 @@ export class Stadium {
       const ads = [
         ['#0b1f3a', '#c8ff45', 'FOOTBALL MATCH'],
         ['#c8ff45', '#07130f', 'JUEGA LIMPIO'],
-        ['#101418', '#38bdf8', 'LOCAL vs VISITA'],
+        ['#101418', '#38bdf8', 'COPA ROBOT'],
         ['#b3202c', '#ffffff', '¡VAMOS EQUIPO!']
       ];
       ads.forEach(([bg, fg, text], i) => {
@@ -368,7 +383,7 @@ export class Stadium {
     const palettes = [home, away, mixed].map((p) => p.map((h) => { const c = C3(h); return [c.r, c.g, c.b, 1]; }));
 
     // Cuatro sectores x dos grupos: permite descartar los que no se ven y que salten alternados
-    const groups = Array.from({ length: 8 }, () => ({ m: [], c: [] }));
+    const groups = Array.from({ length: 8 }, () => ({ m: [], c: [], away: [] }));
     const addRow = (o, y, density) => {
       const path = bowlPath(o, y);
       let carry = Math.random();
@@ -396,7 +411,9 @@ export class Stadium {
           );
           g.m.push(...mat.asArray());
           const main = z < -30 ? 1 : 0; // fondo lejano: hinchada visitante
-          const pal = palettes[Math.random() < 0.72 ? main : 2];
+          const fan = Math.random() < 0.72;
+          const pal = palettes[fan ? main : 2];
+          if (fan && main === 1) g.away.push(g.c.length);
           g.c.push(...pal[Math.floor(Math.random() * pal.length)]);
         }
       }
@@ -411,7 +428,9 @@ export class Stadium {
       mesh.material = mat;
       mesh.isPickable = false;
       mesh.thinInstanceSetBuffer('matrix', new Float32Array(g.m), 16, true);
-      mesh.thinInstanceSetBuffer('color', new Float32Array(g.c), 4, true);
+      mesh.fanColors = new Float32Array(g.c);
+      mesh.fanAway = g.away;
+      mesh.thinInstanceSetBuffer('color', mesh.fanColors, 4, false);
       mesh.thinInstanceRefreshBoundingInfo(true);
       this.crowd.push(mesh);
     });
