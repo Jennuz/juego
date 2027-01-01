@@ -64,11 +64,10 @@ export class Match {
       const key = e.target.dataset && e.target.dataset.up;
       if (UPGRADES[key] && this.club.buy(key)) this.openClub();
     });
-    this.look = load('fm-look', 'futbolistas') === 'robots' ? 'robots' : 'futbolistas';
+    this.look = 'futbolistas'; // siempre se empieza con humanos; los robots duran hasta cerrar el juego
     this.game.setLook(this.look);
     this._bind('optLook', () => {
       this.look = this.look === 'robots' ? 'futbolistas' : 'robots';
-      save('fm-look', this.look);
       this.game.setLook(this.look);
       this._options();
     });

@@ -520,6 +520,7 @@ export class FootballGame {
 
   /** Cambia el aspecto de los jugadores: 'futbolistas' o 'robots'. */
   async setLook(look) {
+    clearTimeout(this.lookTimer);
     this.playerLook = look;
     this.models = this.models || {};
     try {
@@ -530,9 +531,21 @@ export class FootballGame {
       console.warn(`No se pudieron cargar los ${look}:`, err);
       delete this.models[look];
       if (this.playerLook !== look) return;
-      if (look !== 'robots') await this.setLook('robots');
+      if (look !== 'robots') {
+        // Robots solo de emergencia: se sigue intentando traer a los futbolistas
+        await this.setLook('robots');
+        this._retryLook(look);
+      }
       else this._setHint('MODELOS 3D NO DISPONIBLES');
     }
+  }
+
+  _retryLook(look) {
+    clearTimeout(this.lookTimer);
+    this.lookTimer = setTimeout(() => {
+      if (['goal', 'replay'].includes(this.match.state)) this._retryLook(look);
+      else this.setLook(look);
+    }, 8000);
   }
 
   _wear(list) {

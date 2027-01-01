@@ -1,4 +1,4 @@
-const CACHE_NAME = 'football-match-v0.13.0';
+const CACHE_NAME = 'football-match-v0.13.1';
 const ASSETS = [
   './',
   './index.html',
@@ -39,8 +39,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  // No cachear archivos .glb pesados en el Service Worker
-  if (event.request.url.endsWith('.glb')) return;
+  // Los robots pesan mucho y no se guardan; los futbolistas sí, para que no falten con mala señal
+  if (event.request.url.endsWith('.glb') && !event.request.url.includes('/players/')) return;
 
   // Los archivos del juego se confirman siempre con el servidor: así no se mezclan dos versiones
   const own = new URL(event.request.url).origin === self.location.origin;
