@@ -187,7 +187,7 @@ function* faces(mesh, sizes) {
 // Zonas del atlas del uniforme (0..1, hacia abajo): deben coincidir con js/players.js
 const SOCK = [0.01, 0.79, 0.44, 0.2];
 const BOOT = [0.47, 0.79, 0.3, 0.2];
-const EYE = [0.86, 0.3, 0.13, 0.13];
+const EYE = [0.82, 0.82, 0.13, 0.13];
 const place = ([x, y, w, h], u, v) => [x + Math.max(0, Math.min(1, u)) * w, y + Math.max(0, Math.min(1, v)) * h];
 
 const outfit = load('proxies/outfit_male_casualsuit04');

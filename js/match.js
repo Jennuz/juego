@@ -1,11 +1,16 @@
 // Reglas del partido y pantallas: menú, tiempos, pausa, gol, final y estadísticas.
 import { DIFFICULTIES } from './ai.js';
+import { Club, UPGRADES } from './club.js';
 import { Cup } from './cup.js';
+import { HOME_KITS } from './players.js';
 import { HOME_NAME, TEAMS, teamById } from './teams.js';
 
 const LENGTHS = [2, 4, 6]; // minutos reales de todo el partido
 const GOAL_TIME = 3;
 const BUTTONS = { suaves: 'TRANSPARENTES', minimos: 'CASI INVISIBLES', solidos: 'SÓLIDOS' };
+const TIMES = { noche: 'NOCHE', tarde: 'ATARDECER', dia: 'DÍA' };
+const CUP_TIMES = ['dia', 'tarde', 'noche']; // la final siempre es de noche
+const INTRO_TIME = 6;
 const STRENGTH = { facil: 0, normal: 1, dificil: 2 };
 const CAMERAS = { cerca: 'CERCA', media: 'AMPLIA', lejos: 'MUY AMPLIA' };
 
@@ -32,6 +37,21 @@ export class Match {
     if (!CAMERAS[this.camera]) this.camera = 'media';
 
     this.cup = new Cup();
+    this.club = new Club();
+    this.hour = load('fm-time', 'noche');
+    if (!TIMES[this.hour]) this.hour = 'noche';
+    this._bind('optTime', () => {
+      const all = Object.keys(TIMES);
+      this.hour = all[(all.indexOf(this.hour) + 1) % all.length];
+      save('fm-time', this.hour);
+      this._options();
+    });
+    this._bind('btnClub', () => this.openClub());
+    this._bind('optKit', () => { this.club.nextKit(); this.openClub(); });
+    $('club').addEventListener('click', (e) => {
+      const key = e.target.dataset && e.target.dataset.up;
+      if (UPGRADES[key] && this.club.buy(key)) this.openClub();
+    });
     this.look = load('fm-look', 'futbolistas') === 'robots' ? 'robots' : 'futbolistas';
     this.game.setLook(this.look);
     this._bind('optLook', () => {
@@ -59,7 +79,10 @@ export class Match {
       save('fm-rival', this.rival.id);
       this._options();
     });
-    const skip = () => { if (this.state === 'replay' && this.game.replay.at - this.game.replay.frames[0].t > 0.15) this.endReplay(); };
+    const skip = () => {
+      if (this.state === 'intro' && this.introTime > 0.3) { this.endIntro(); return; }
+      if (this.state === 'replay' && this.game.replay.at - this.game.replay.frames[0].t > 0.15) this.endReplay();
+    };
     window.addEventListener('pointerdown', skip);
     window.addEventListener('keydown', (e) => { if (!e.repeat && ['Space', 'Enter', 'KeyJ', 'KeyK'].includes(e.code)) skip(); });
     this._bind('btnQuit', () => this.toMenu());
@@ -114,6 +137,7 @@ export class Match {
     document.body.dataset.buttons = this.buttons;
     $('optButtons').textContent = `BOTONES: ${BUTTONS[this.buttons]}`;
     $('optLook').textContent = `JUGADORES: ${this.look.toUpperCase()}`;
+    $('optTime').textContent = `HORA: ${TIMES[this.hour]}`;
     $('optRival').textContent = `RIVAL: ${this.rival.name} · ${this.rival.tag}`;
     $('optLength').textContent = `DURACIÓN: ${this.length} MIN`;
     $('optCamera').textContent = `CÁMARA: ${CAMERAS[this.camera]}`;
@@ -126,17 +150,20 @@ export class Match {
     this.game.setRival(team);
     this.game.ai.setRival(this.state === 'menu' ? 1 : base + (inCup ? this.cup.round * 0.2 - 0.1 : 0), team.style);
     $('nameAway').textContent = team.name;
+    this.game.setTime(inCup && this.cup.active ? CUP_TIMES[this.cup.round] : this.hour);
+    this.game.setClub(this.club);
     this.audio.setEnabled(this.sound && this.state !== 'paused');
   }
 
   get overlayOpen() {
-    return ['menu', 'paused', 'half', 'over', 'cup'].includes(this.state);
+    return ['menu', 'paused', 'half', 'over', 'cup', 'club'].includes(this.state);
   }
 
   _primary() {
-    if (this.state === 'menu') { this.mode = 'friendly'; this.start(); }
+    if (this.state === 'menu') { this.mode = 'friendly'; this.intro(); }
+    else if (this.state === 'club') this.toMenu();
     else if (this.state === 'cup') {
-      if (this.cup.active) this.start();
+      if (this.cup.active) this.intro();
       else { this.cup.start(this.level); this.openCup(); }
     } else if (this.state === 'over') {
       if (this.mode === 'cup') this.openCup();
@@ -153,20 +180,26 @@ export class Match {
     $('overlayStats').innerHTML = stats ? this._statsHtml() : '';
     const menu = this.state === 'menu';
     const cup = this.state === 'cup';
+    const club = this.state === 'club';
     $('bracket').innerHTML = cup ? this.cup.html() : '';
+    $('club').innerHTML = club ? this.club.html() : '';
+    $('btnClub').hidden = !menu;
+    $('btnClub').classList.toggle('ready', this.club.canBuy);
+    $('optKit').hidden = !club;
+    $('optTime').hidden = !menu;
     $('overlay').classList.toggle('cup', cup);
-    $('overlay').classList.toggle('stats', !!stats);
-    $('optCamera').hidden = $('optSound').hidden = $('optButtons').hidden = cup || this.state === 'over';
+    $('overlay').classList.toggle('stats', !!stats || club);
+    $('optCamera').hidden = $('optSound').hidden = $('optButtons').hidden = cup || club || this.state === 'over';
     $('btnCup').hidden = !menu;
     $('optLook').hidden = !menu;
     $('btnCup').textContent = this.cup.active ? `TORNEO · ${this.cup.roundName}` : 'TORNEO';
     $('btnNewCup').hidden = !(cup && this.cup.active);
     $('optRival').hidden = !(menu || (this.state === 'over' && this.mode === 'friendly'));
-    $('optLevel').hidden = this.mode === 'cup' && !menu && !(cup && !this.cup.active);
+    $('optLevel').hidden = club || this.mode === 'cup' && !menu && !(cup && !this.cup.active);
     $('confetti').innerHTML = '';
-    $('btnQuit').hidden = menu;
+    $('btnQuit').hidden = menu || club;
     $('btnCenter').hidden = this.state !== 'paused';
-    $('optLength').hidden = this.state === 'paused' || this.state === 'half';
+    $('optLength').hidden = club || this.state === 'paused' || this.state === 'half';
     $('overlay').classList.add('open');
     document.body.classList.add('no-hud');
     this._options();
@@ -217,6 +250,64 @@ export class Match {
     this._show('FOOTBALL MATCH', cups ? `🏆 ${cups} · ${record}` : record, 'AMISTOSO', false);
   }
 
+  /** Mejoras y uniforme de tu equipo. */
+  openClub() {
+    if (this.state !== 'menu' && this.state !== 'club') return;
+    this.state = 'club';
+    const next = HOME_KITS.find((k) => k.need > this.club.total);
+    $('optKit').textContent = `UNIFORME: ${HOME_KITS[this.club.kit].name}`;
+    this._show('MI EQUIPO', `${this.club.points} PUNTOS${next ? ` · NUEVO UNIFORME A LOS ${next.need} GANADOS (LLEVAS ${this.club.total})` : ''}`, 'LISTO', false);
+  }
+
+  /** Presentación de los equipos; se salta con un toque. */
+  intro() {
+    this._clearGoal();
+    this.game.setScore(0, 0);
+    this.game.setDemo(false);
+    this.state = 'intro';
+    this.introTime = 0;
+    this.introSide = null;
+    this.game.replay.clear();
+    this._hide();
+    document.body.classList.add('intro');
+    this.game.lineUp();
+    this.game.cameraCut = true;
+    this.audio.gasp();
+  }
+
+  stepIntro(dt) {
+    this.introTime += dt;
+    const side = this.introTime < INTRO_TIME / 2 ? 'home' : 'away';
+    if (side !== this.introSide) {
+      this.introSide = side;
+      const home = side === 'home';
+      const card = $('introCard');
+      $('introName').textContent = home ? HOME_NAME : this.foe.name;
+      $('introTag').textContent = home ? (this.mode === 'cup' ? `TORNEO · ${this.cup.roundName}` : 'TU EQUIPO') : this.foe.tag;
+      card.style.borderColor = home ? '#c8ff45' : this.foe.color;
+      card.classList.remove('show');
+      void card.offsetWidth; // reinicia la animación
+      card.classList.add('show');
+    }
+    if (this.introTime >= INTRO_TIME) this.endIntro();
+  }
+
+  /** La cámara recorre la fila de cada equipo. */
+  introCamera() {
+    const half = INTRO_TIME / 2;
+    const home = this.introTime < half;
+    const k = (this.introTime % half) / half;
+    const x = (home ? 1 : -1) * (7.6 - k * 5);
+    return { pos: new BABYLON.Vector3(x - (home ? 1 : -1) * 0.9, 1.75, 5.2), look: new BABYLON.Vector3(x, 1.35, 0) };
+  }
+
+  endIntro() {
+    if (this.state !== 'intro') return;
+    document.body.classList.remove('intro');
+    this.game.cameraCut = true;
+    this.start();
+  }
+
   /** Cuadro del torneo. */
   openCup() {
     if (this.state !== 'over' && this.state !== 'menu' && this.state !== 'cup') return;
@@ -245,7 +336,7 @@ export class Match {
   _clearGoal() {
     this.demoGoal = false;
     this.scorer = null;
-    document.body.classList.remove('replay');
+    document.body.classList.remove('replay', 'intro');
     $('banner').className = '';
   }
 
@@ -264,6 +355,10 @@ export class Match {
     this.game.replay.clear();
     this.game.say(`${this.mode === 'cup' ? this.cup.roundName : 'AMISTOSO'} · CONTRA ${this.foe.name}`);
     $('matchKind').textContent = this.mode === 'cup' ? this.cup.roundName : 'AMISTOSO';
+    if (load('fm-tip', '') !== '1') {
+      save('fm-tip', '1');
+      setTimeout(() => this.game.say('REGATE: TOQUE RÁPIDO EN EL JOYSTICK DERECHO'), 2800);
+    }
   }
 
   _secondHalf() {
@@ -349,17 +444,20 @@ export class Match {
     let title = h > a ? '¡GANASTE!' : h === a ? 'EMPATE' : 'PERDISTE';
     if (this.mode === 'cup') {
       const round = this.cup.roundName;
+      const strength = STRENGTH[this.cup.data.level];
       const result = this.cup.report(h, a);
+      const won = this.club.earn(h, a, strength, result === 'champion');
       if (result === 'champion') {
         save('fm-trophies', (Number(load('fm-trophies', 0)) || 0) + 1);
         this.audio.goal(true);
       }
       title = result === 'out' ? 'ELIMINADO' : result === 'champion' ? '¡CAMPEÓN!' : round === 'CUARTOS' ? '¡A LA SEMIFINAL!' : '¡A LA FINAL!';
-      this._show(title, this._scoreLine(), 'VER TORNEO', true);
+      this._show(title, `${this._scoreLine()} · +${won} PUNTOS`, 'VER TORNEO', true);
       if (result === 'champion') this._confetti();
       return;
     }
-    this._show(title, this._scoreLine(), 'REVANCHA', true);
+    const won = this.club.earn(h, a, STRENGTH[this.level], false);
+    this._show(title, `${this._scoreLine()} · +${won} PUNTOS`, 'REVANCHA', true);
   }
 
   _scoreLine() {

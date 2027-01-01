@@ -10,7 +10,24 @@ const UP_OFFSET = 10.6;
 const UP_BASE = 8.2;
 const UP_RISE = 0.66;
 
+// Ambiente según la hora: cielo, niebla, luz general, luz principal y brillo de las gradas
+const TIMES = {
+  dia: {
+    sky: ['#2f6fae', '#7fb2d8', '#d3e4ec', '#a9c3cf'], fog: [0.7, 0.82, 0.88], stands: 1, lamps: 0,
+    hemi: [0.95, 0.94, 0.98, 1], ground: [0.14, 0.28, 0.18], sun: [2, 1, 0.95, 0.85], dir: [0.45, -1, -0.35], contrast: 1.12
+  },
+  tarde: {
+    sky: ['#3b3f78', '#b0688a', '#ffb070', '#7a5a5c'], fog: [0.72, 0.5, 0.46], stands: 0.8, lamps: 0.55,
+    hemi: [0.95, 1, 0.92, 0.9], ground: [0.26, 0.22, 0.2], sun: [2.7, 1, 0.8, 0.58], dir: [0.8, -1, -0.3], contrast: 1.18
+  },
+  noche: {
+    sky: ['#03060f', '#070d1d', '#131c33', '#0a0f1a'], fog: [0.05, 0.07, 0.12], stands: 0.55, lamps: 1,
+    hemi: [0.62, 0.8, 0.88, 1], ground: [0.08, 0.16, 0.12], sun: [2.35, 0.94, 0.98, 1], dir: [0.3, -1, -0.28], contrast: 1.22
+  }
+};
+
 const V3 = (x, y, z) => new BABYLON.Vector3(x, y, z);
+const LIT = ['grassMat', 'lineMat', 'postMat', 'netMat']; // no se oscurecen de noche
 const C3 = (hex) => BABYLON.Color3.FromHexString(hex);
 
 /** Puntos de un rectángulo redondeado alrededor del campo, a "o" metros del borde interior. */
@@ -37,6 +54,8 @@ export class Stadium {
   constructor(scene) {
     this.scene = scene;
     this.crowd = [];
+    this.dimmed = [];
+    this.nets = [];
     this.cheer = 0;
     this.time = 0;
 
@@ -49,6 +68,39 @@ export class Stadium {
     this._stands();
     this._crowd();
     this._roof();
+  }
+
+  /** Cambia la hora del partido: 'dia', 'tarde' o 'noche'. */
+  setTime(name, hemi, sun) {
+    const t = TIMES[name] || TIMES.dia;
+    if (this.timeName === name) return;
+    this.timeName = name;
+    const scene = this.scene;
+    const ctx = this.skyTex.getContext();
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    [0, 0.38, 0.52, 1].forEach((at, i) => g.addColorStop(at, t.sky[i]));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 16, 256);
+    this.skyTex.update();
+    scene.fogColor.set(...t.fog);
+    scene.clearColor.set(...t.fog, 1);
+    hemi.intensity = t.hemi[0];
+    hemi.diffuse.set(...t.hemi.slice(1));
+    hemi.groundColor.set(...t.ground);
+    sun.intensity = t.sun[0];
+    sun.diffuse.set(...t.sun.slice(1));
+    sun.specular.set(...t.sun.slice(1));
+    sun.direction.set(...t.dir);
+    sun.position.set(-t.dir[0] * 60, 54, -t.dir[2] * 60);
+    scene.imageProcessingConfiguration.contrast = t.contrast;
+    // De noche la cancha brilla y las gradas quedan en penumbra
+    for (const m of this.dimmed) {
+      m.diffuseColor = m.baseDiffuse.scale(t.stands);
+      m.emissiveColor = m.baseEmissive.scale(0.35 + 0.65 * t.stands);
+    }
+    this.glare.setEnabled(t.lamps > 0);
+    this.glareMat.alpha = t.lamps;
+    this.grassMat.specularColor.setAll(name === 'dia' ? 0.015 : 0.05);
   }
 
   /** El público salta durante unos segundos. */
@@ -83,6 +135,7 @@ export class Stadium {
     const speed = this.cheer > 0 ? 9 : 2.2;
     this.phase = (this.phase || 0) + dt * speed;
     this.crowd.forEach((m, i) => { m.position.y = Math.abs(Math.sin(this.phase + i * 1.7)) * amp; });
+    this._updateNet(dt);
     this.boardTex.uOffset = (this.time * 0.012) % 1;
   }
 
@@ -92,6 +145,11 @@ export class Stadium {
     m.diffuseColor = C3(color).scale(0.4);
     m.specularColor = BABYLON.Color3.Black();
     if (emissive) m.emissiveColor = C3(color).scale(emissive);
+    if (!LIT.includes(name)) {
+      m.baseDiffuse = m.diffuseColor.clone();
+      m.baseEmissive = m.emissiveColor.clone();
+      this.dimmed.push(m);
+    }
     return m;
   }
 
@@ -120,6 +178,7 @@ export class Stadium {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
     });
+    this.skyTex = tex;
     const mat = new BABYLON.StandardMaterial('skyMat', this.scene);
     mat.emissiveTexture = tex;
     mat.disableLighting = true;
@@ -137,10 +196,19 @@ export class Stadium {
       ctx.fillRect(0, 0, w, h / 2);
       ctx.fillStyle = '#26773a';
       ctx.fillRect(0, h / 2, w, h / 2);
-      for (let i = 0; i < 26000; i++) {
-        const light = Math.random() > 0.5;
-        ctx.fillStyle = light ? 'rgba(190,230,120,0.10)' : 'rgba(0,30,10,0.13)';
-        ctx.fillRect(Math.random() * w, Math.random() * h, 1.5, 3 + Math.random() * 6);
+      // Briznas finas y en varias direcciones, con algo de variación de tono
+      ctx.lineWidth = 1.3;
+      const tones = ['rgba(200,235,120,0.13)', 'rgba(0,28,8,0.16)', 'rgba(120,190,70,0.13)', 'rgba(20,70,20,0.16)'];
+      for (const tone of tones) {
+        ctx.strokeStyle = tone;
+        ctx.beginPath();
+        for (let i = 0; i < 9000; i++) {
+          const x = Math.random() * w;
+          const y = Math.random() * h;
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + (Math.random() - 0.5) * 5, y - 3 - Math.random() * 7);
+        }
+        ctx.stroke();
       }
     });
     const W = 88;
@@ -149,6 +217,44 @@ export class Stadium {
     tex.vScale = L / 11;
     const mat = this._mat('grassMat', '#ffffff');
     mat.diffuseTexture = tex;
+    mat.specularPower = 12;
+    this.grassMat = mat;
+    // Mapa de toda la cancha: manchas naturales, desgaste en las áreas y bordes más oscuros
+    const px = 6;
+    mat.ambientTexture = this._texture('wearTex', W * px, L * px, (ctx, w, h) => {
+      ctx.fillStyle = '#f2f2f2';
+      ctx.fillRect(0, 0, w, h);
+      const spot = (x, z, rx, rz, color) => {
+        ctx.save();
+        ctx.translate((x + W / 2) * px, (z + L / 2) * px);
+        ctx.scale(rx * px, rz * px);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        g.addColorStop(0, color);
+        g.addColorStop(1, color.replace(/[\d.]+\)$/, '0)'));
+        ctx.fillStyle = g;
+        ctx.fillRect(-1, -1, 2, 2);
+        ctx.restore();
+      };
+      for (let i = 0; i < 90; i++) {
+        const r = 3 + Math.random() * 9;
+        spot((Math.random() - 0.5) * W, (Math.random() - 0.5) * L, r, r, i % 2 ? 'rgba(255,255,235,0.22)' : 'rgba(120,135,90,0.16)');
+      }
+      for (const s of [-1, 1]) {
+        spot(0, s * 47.5, 5.5, 3.2, 'rgba(196,160,104,0.55)');
+        spot(0, s * 39, 2.2, 2.2, 'rgba(196,165,110,0.35)');
+      }
+      spot(0, 0, 3.4, 3.4, 'rgba(200,175,120,0.3)');
+      for (let i = 0; i < 260; i++) {
+        // Huellas y champas sueltas
+        ctx.fillStyle = 'rgba(95,80,45,0.28)';
+        ctx.fillRect((W / 2 + (Math.random() - 0.5) * 62) * px, (L / 2 + (Math.random() - 0.5) * 94) * px, 1 + Math.random() * 2, 1 + Math.random() * 2);
+      }
+      const edge = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, h * 0.68);
+      edge.addColorStop(0, 'rgba(0,0,0,0)');
+      edge.addColorStop(1, 'rgba(0,10,5,0.42)');
+      ctx.fillStyle = edge;
+      ctx.fillRect(0, 0, w, h);
+    });
     const ground = BABYLON.MeshBuilder.CreateGround('field', { width: W, height: L }, this.scene);
     ground.material = mat;
     ground.receiveShadows = true;
@@ -266,7 +372,24 @@ export class Stadium {
       idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
     };
     quad([at(-W, H, 0), at(W, H, 0), at(W, H, top), at(-W, H, top)], [[0, 0], [7.4, 0], [7.4, top], [0, top]]);
-    quad([at(-W, H, top), at(W, H, top), at(W, 0, low), at(-W, 0, low)], [[0, 0], [7.4, 0], [7.4, 2.8], [0, 2.8]]);
+    // El fondo es una rejilla, para que se hunda con el balón
+    const NX = 14;
+    const NY = 7;
+    const first = pos.length / 3;
+    for (let j = 0; j <= NY; j++) {
+      for (let i = 0; i <= NX; i++) {
+        const fx = i / NX;
+        const fy = j / NY;
+        const q = at(-W + 2 * W * fx, H * (1 - fy), top + (low - top) * fy);
+        pos.push(q.x, q.y, q.z);
+        uv.push(7.4 * fx * 5, 2.8 * fy * 5);
+        if (i < NX && j < NY) {
+          const b = first + j * (NX + 1) + i;
+          idx.push(b, b + 1, b + NX + 2, b, b + NX + 2, b + NX + 1);
+        }
+      }
+    }
+    const last = pos.length / 3;
     for (const x of [-W, W]) {
       quad([at(x, 0, 0), at(x, H, 0), at(x, H, top), at(x, 0, low)], [[0, 0], [0, H], [top, H], [low, 0]]);
     }
@@ -276,9 +399,32 @@ export class Stadium {
     data.uvs = uv;
     data.indices = idx;
     data.normals = pos.map((_, i) => (i % 3 === 1 ? 1 : 0));
-    data.applyToMesh(net);
+    data.applyToMesh(net, true);
     net.material = this.netMat;
     this._static(net);
+    this.nets.push({ mesh: net, rest: Float32Array.from(pos), now: Float32Array.from(pos), first, last, dir, hit: null });
+  }
+
+  /** El balón golpea la red: se hunde y vuelve. */
+  shakeNet(x, y, z, power) {
+    const net = this.nets.find((n) => n.dir === Math.sign(z));
+    if (net) net.hit = { x, y, t: 0, power: Math.min(1.1, power / 22) };
+  }
+
+  _updateNet(dt) {
+    for (const n of this.nets) {
+      if (!n.hit) continue;
+      const h = n.hit;
+      h.t += dt;
+      const wave = h.power * Math.exp(-h.t * 2.6) * Math.cos(h.t * 9) * Math.min(1, h.t * 14);
+      for (let i = n.first; i < n.last; i++) {
+        const dx = n.rest[i * 3] - h.x;
+        const dy = n.rest[i * 3 + 1] - h.y;
+        n.now[i * 3 + 2] = n.rest[i * 3 + 2] + n.dir * wave * Math.exp(-(dx * dx + dy * dy) / 2.2);
+      }
+      n.mesh.updateVerticesData('position', n.now);
+      if (h.t > 2.4) n.hit = null;
+    }
   }
 
   _boards() {
@@ -470,6 +616,33 @@ export class Stadium {
       const q = BABYLON.Quaternion.RotationYawPitchRoll(face, 0, 0);
       beams.push(BABYLON.Matrix.Compose(V3(1, 1, back - front), q, V3(p.x, 19.4, p.z)));
     }, 7);
+    // Resplandor de los focos
+    const glow = this._texture('glowTex', 128, 128, (ctx) => {
+      const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.14, 'rgba(225,238,255,.55)');
+      g.addColorStop(0.45, 'rgba(150,185,255,.13)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+    });
+    const gm = new BABYLON.StandardMaterial('glareMat', this.scene);
+    gm.emissiveTexture = glow;
+    gm.disableLighting = true;
+    gm.backFaceCulling = false;
+    gm.fogEnabled = false;
+    gm.alphaMode = BABYLON.Constants.ALPHA_ADD;
+    gm.alpha = 0.99;
+    gm.disableDepthWrite = true;
+    this.glareMat = gm;
+    this.glare = BABYLON.MeshBuilder.CreatePlane('glare', { size: 7 }, this.scene);
+    this.glare.material = gm;
+    this.glare.thinInstanceAdd(lamps.filter((_, i) => i % 3 === 0));
+    this.glare.thinInstanceRefreshBoundingInfo(true);
+    this.glare.alwaysSelectAsActiveMesh = true;
+    this._static(this.glare);
     lamp.thinInstanceAdd(lamps);
     beam.thinInstanceAdd(beams);
     for (const m of [lamp, beam]) { m.thinInstanceRefreshBoundingInfo(true); this._static(m); }
