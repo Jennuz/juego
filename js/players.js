@@ -4,16 +4,22 @@ const URL_OF = (f) => new URL(`../assets/players/${f}`, import.meta.url).href;
 const SIZE = 1024; // medida en que se dibuja el uniforme
 const RES = (navigator.deviceMemory || 8) <= 4 ? 512 : 1024; // textura real, menor en teléfonos modestos
 const STATURE = 1.13; // algo más grandes que lo real, para distinguirlos con la cámara lejos
-const BODIES = ['a', 'b', 'c'];
-const HAIR_COLORS = { negro: [0.28, 0.25, 0.24], castano: [0.75, 0.55, 0.42], rubio: [1.7, 1.3, 0.75], claro: [1.15, 0.85, 0.6] };
+const BODIES = ['a', 'b', 'c', 'd', 'e'];
+const HAIR_COLORS = { negro: [0.12, 0.105, 0.1], castano: [0.31, 0.2, 0.13], rubio: [0.66, 0.45, 0.27], claro: [0.45, 0.29, 0.18] };
 
-// Cuerpo, peinado (null: rapado), color de pelo y altura de cada jugador: local y visita, el último es el portero
+// Cuerpo, peinado (null: rapado), color de pelo, altura, barba (0 a 1) y tono de piel.
+// Primero los locales y luego la visita; el último de cada equipo es el portero
 const LOOKS = [
-  ['b', null, 'negro', 1.84], ['a', 'short04', 'castano', 1.88], ['c', 'short03', 'negro', 1.8],
-  ['a', 'short03', 'rubio', 1.83], ['b', 'afro01', 'negro', 1.86], ['c', 'short04', 'negro', 1.93],
-  ['c', 'short04', 'castano', 1.87], ['b', 'short04', 'negro', 1.9], ['a', null, 'castano', 1.81],
-  ['b', 'afro01', 'negro', 1.83], ['c', 'short03', 'claro', 1.85], ['a', 'short04', 'claro', 1.94]
+  ['b', null, 'negro', 1.84, 0.55, [1.05, 1.02, 1]], ['a', 'short02', 'castano', 1.88, 0.25, [0.97, 0.92, 0.88]],
+  ['d', 'short04', 'negro', 1.79, 0, [0.98, 0.95, 0.92]], ['e', 'short01', 'castano', 1.86, 0.95, [0.93, 0.86, 0.8]],
+  ['b', 'afro01', 'negro', 1.83, 0, [1.25, 1.16, 1.08]], ['c', 'short02', 'negro', 1.93, 0.6, [0.9, 0.82, 0.74]],
+  ['c', 'short01', 'claro', 1.87, 0.35, [1, 0.96, 0.93]], ['b', 'short02', 'negro', 1.9, 0.9, [0.95, 0.92, 0.9]],
+  ['a', null, 'castano', 1.81, 0.8, [0.98, 0.93, 0.9]], ['e', 'afro01', 'negro', 1.83, 0.4, [0.74, 0.62, 0.52]],
+  ['d', 'short02', 'negro', 1.85, 0.2, [0.9, 0.84, 0.78]], ['a', 'short04', 'rubio', 1.94, 0, [1, 0.97, 0.95]],
+  ['e', null, 'castano', 1.84, 0.45, [0.96, 0.9, 0.86]] // árbitro
 ];
+export const REFEREE = 12;
+const REFEREE_SHIRTS = ['#17191d', '#e63f8c', '#27b6dc', '#f0e13a'];
 const NUMBERS = [10, 2, 4, 7, 9, 1];
 
 // Uniformes de tu equipo. need: puntos totales para desbloquearlos
@@ -84,8 +90,10 @@ function paintKit(ctx, kit, number, detail) {
     ctx.fillStyle = kit.number;
     ctx.fillText(text, x, y);
   };
-  outlined(String(number), 190, backX, 200);
-  outlined(String(number), 62, frontX - 48, 128);
+  if (number) {
+    outlined(String(number), 190, backX, 200);
+    outlined(String(number), 62, frontX - 48, 128);
+  }
   ctx.fillStyle = kit.number;
   ctx.beginPath();
   ctx.moveTo(frontX + 34, 108); ctx.lineTo(frontX + 74, 108); ctx.lineTo(frontX + 74, 134);
@@ -114,7 +122,6 @@ const loadImage = (src) => new Promise((ok, fail) => {
   img.src = src;
 });
 
-/** Fábrica de futbolistas: modelos y materiales compartidos entre los doce. */
 /** Con mala señal una descarga puede fallar: se intenta varias veces antes de rendirse. */
 async function retry(task) {
   for (let wait = 700; ; wait *= 2) {
@@ -125,6 +132,7 @@ async function retry(task) {
   }
 }
 
+/** Fábrica de futbolistas: modelos y materiales compartidos entre los doce. */
 export class PlayerFactory {
   constructor(scene) {
     this.scene = scene;
@@ -134,17 +142,49 @@ export class PlayerFactory {
 
   async load() {
     const root = URL_OF('');
-    const [detail, ...bodies] = await Promise.all([
-      retry(() => loadImage(URL_OF('kit-detail.webp'))),
+    const pictures = ['kit-detail', 'scalp', 'beard', ...BODIES.map((b) => `skin-${b}`)];
+    const [images, ...bodies] = await Promise.all([
+      Promise.all(pictures.map((f) => retry(() => loadImage(URL_OF(`${f}.webp`))))),
       ...BODIES.map((b) => retry(() => BABYLON.SceneLoader.LoadAssetContainerAsync(root, `player-${b}.glb`, this.scene)))
     ]);
-    this.detail = detail;
+    this.images = Object.fromEntries(pictures.map((f, i) => [f, images[i]]));
+    this.detail = this.images['kit-detail'];
     this.bodies = Object.fromEntries(BODIES.map((b, i) => [b, bodies[i]]));
-    this.skins = Object.fromEntries(BODIES.map((b) => {
-      const m = this._material(`skin_${b}`, 0.13, 22);
-      m.diffuseTexture = new BABYLON.Texture(URL_OF(`skin-${b}.webp`), this.scene, false, false);
-      return [b, m];
-    }));
+  }
+
+  /** Piel propia de cada jugador: tono, barba y nacimiento del pelo pintados encima. */
+  _skinMaterial(name, body, color, beard, tone) {
+    const size = RES === 1024 ? 768 : 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const tex = new BABYLON.DynamicTexture(`${name}_skin`, canvas, this.scene, true);
+    const ctx = tex.getContext();
+    ctx.drawImage(this.images[`skin-${body}`], 0, 0, size, size);
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = `rgb(${tone.map((x) => Math.round(Math.min(1, x) * 255)).join()})`;
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalCompositeOperation = 'source-over';
+    const layer = document.createElement('canvas');
+    layer.width = layer.height = size;
+    const lc = layer.getContext('2d');
+    for (const [file, strength] of [['scalp', 0.9], ['beard', beard * 0.85]]) {
+      if (!strength) continue;
+      lc.globalCompositeOperation = 'copy';
+      lc.drawImage(this.images[file], 0, 0, size, size);
+      lc.globalCompositeOperation = 'source-in';
+      const depth = file === 'scalp' ? 0.5 : 0.62;
+      lc.fillStyle = `rgb(${HAIR_COLORS[color].map((x) => Math.round(x * depth * 255)).join()})`;
+      lc.fillRect(0, 0, size, size);
+      ctx.globalAlpha = strength;
+      ctx.drawImage(layer, 0, 0);
+    }
+    ctx.globalAlpha = 1;
+    tex.update(false);
+    const m = this._material(`${name}_skin`, 0.1, 18);
+    m.diffuseTexture = tex;
+    const bright = Math.max(1, ...tone);
+    m.diffuseColor = new BABYLON.Color3(bright, bright, bright);
+    return m;
   }
 
   _material(name, shine, power) {
@@ -168,10 +208,16 @@ export class PlayerFactory {
       const m = this._material(`hair_${key}`, 0.12, 30);
       m.diffuseTexture = new BABYLON.Texture(URL_OF(`hair-${style}.webp`), this.scene, false, false);
       m.diffuseTexture.hasAlpha = true;
+      m.useAlphaFromDiffuseTexture = true;
       m.transparencyMode = BABYLON.Material.MATERIAL_ALPHATEST;
-      m.alphaCutOff = 0.35;
+      m.alphaCutOff = 0.4;
       m.backFaceCulling = false;
+      m.twoSidedLighting = false;
       m.diffuseColor = new BABYLON.Color3(...HAIR_COLORS[color]);
+      // El pelo no brilla a contraluz: se vería canoso
+      m.emissiveFresnelParameters = null;
+      m.emissiveColor = m.diffuseColor.scale(0.12);
+      m.specularColor = new BABYLON.Color3(0.05, 0.05, 0.05);
       this.hair[key] = m;
     }
     return this.hair[key];
@@ -179,7 +225,8 @@ export class PlayerFactory {
 
   /** index: 0-5 locales, 6-11 visitantes. */
   create(name, index, parent) {
-    const [body, style, color, height] = LOOKS[index];
+    const [body, style, color, height, beard, tone] = LOOKS[index];
+    const skin = this._skinMaterial(name, body, color, beard, tone);
     const clone = this.bodies[body].instantiateModelsToScene((n) => `${name}_${n}`, false);
     const model = clone.rootNodes[0];
     const pivot = new BABYLON.TransformNode(`${name}_pivot`, this.scene);
@@ -202,7 +249,7 @@ export class PlayerFactory {
     for (const mesh of model.getChildMeshes(false)) {
       const part = mesh.name.slice(mesh.name.indexOf('part_') + 5);
       if (part.startsWith('hair_') && part !== `hair_${style}`) { mesh.dispose(); continue; }
-      mesh.material = part === 'skin' ? this.skins[body] : part === 'kit' ? kit : this._hairMaterial(style, color);
+      mesh.material = part === 'skin' ? skin : part === 'kit' ? kit : this._hairMaterial(style, color);
       // Las poses se salen de la caja original: no recortar por cámara
       mesh.alwaysSelectAsActiveMesh = true;
       meshes.push(mesh);
@@ -215,8 +262,15 @@ export class PlayerFactory {
     if (!tex) return;
     const ctx = tex.getContext();
     ctx.setTransform(RES / SIZE, 0, 0, RES / SIZE, 0, 0);
-    paintKit(ctx, kit, NUMBERS[index % 6], this.detail);
+    paintKit(ctx, kit, index === REFEREE ? null : NUMBERS[index % 6], this.detail);
     tex.update(false);
+  }
+
+  /** El árbitro viste el color que menos se confunda con los dos equipos. */
+  paintReferee(home, away) {
+    const worst = (c) => Math.min(contrast(c, home.shirt), contrast(c, away.shirt), contrast(c, '#2f8f3f'));
+    const shirt = REFEREE_SHIRTS.reduce((m, c) => (worst(c) > worst(m) ? c : m));
+    this.paint(REFEREE, { shirt, trim: shirt === '#17191d' ? '#e8e8e8' : '#17191d', shorts: '#17191d', socks: '#17191d', number: '#f4f4f2', pattern: 'plain', boots: '#26282c' });
   }
 
   paintHome(kit) { for (let i = 0; i < 6; i++) this.paint(i, i === 5 ? HOME_GK : kit); }
@@ -233,6 +287,7 @@ const BONES = [
 const KICK_TIME = 0.46;
 const JUMP_TIME = 0.55;
 const FALL_TIME = 1.5;
+const CHEST_TIME = 0.55;
 const SKILL_TIME = 0.46;
 const RAD = Math.PI / 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -268,12 +323,14 @@ export class PlayerAnimator {
     this.keeper = keeper;
     this.phase = Math.random();
     this.time = Math.random() * 10;
-    this.party = Math.floor(Math.random() * 3);
+    this.party = Math.floor(Math.random() * 5);
+    this.chest = 0;
+    this.lastSpeed = 0;
     this.kick = 0;
     this.jump = 0;
     this.skill = 0;
     this.fall = 0;
-    this.w = { move: 0, run: 0, slide: 0, dive: 0, happy: 0, sad: 0, hold: 0, over: 0, lean: 0 };
+    this.w = { move: 0, run: 0, slide: 0, dive: 0, happy: 0, sad: 0, hold: 0, over: 0, lean: 0, push: 0, look: 0, sign: 0 };
     this.bones = {};
     for (const node of model.getDescendants(false)) {
       const at = node.name.indexOf('bone_');
@@ -293,7 +350,18 @@ export class PlayerAnimator {
     this.pose = Object.fromEntries(BONES.map((n) => [n, [0, 0, 0]]));
   }
 
-  startKick() { this.kick = KICK_TIME; }
+  /** how: { power, high, left } según cómo sale el balón y de qué lado estaba. */
+  startKick(how = {}) {
+    this.kickKind = how.high ? 'volea' : how.power < 17 ? 'pase' : 'tiro';
+    this.kickLeft = !!how.left;
+    this.kick = KICK_TIME;
+  }
+
+  /** Baja el balón con el pecho. */
+  startChest() { this.chest = CHEST_TIME; }
+
+  /** Elige un festejo nuevo. */
+  newParty(kind) { this.party = kind ?? Math.floor(Math.random() * 5); }
 
   startHeader() { this.jump = JUMP_TIME; }
 
@@ -307,7 +375,7 @@ export class PlayerAnimator {
     this.skillSide = side;
   }
 
-  /** state: { speed, forward, turn, sliding, diveSide, holding, overhead, celebrating, sad } */
+  /** state: { speed, forward, turn, look, sliding, diveSide, holding, overhead, celebrating, sad, sign } */
   update(dt, state) {
     if (!this.ready) return;
     const w = this.w;
@@ -322,6 +390,13 @@ export class PlayerAnimator {
     ease('hold', state.holding && !state.overhead ? 1 : 0, 14);
     ease('over', state.overhead ? 1 : 0, 14);
     ease('lean', clamp(state.turn || 0, -1, 1), 7);
+    // Peso del cuerpo: se echa adelante al arrancar y atrás al frenar
+    ease('push', clamp((v - this.lastSpeed) / Math.max(dt, 1e-3) / 16, -1, 1), 7);
+    this.lastSpeed = v;
+    ease('look', state.look || 0, 6);
+    ease('sign', state.sign ? 1 : 0, 9);
+    if (state.sign) this.signKind = state.sign;
+    this.chest = Math.max(0, this.chest - dt);
     this.kick = Math.max(0, this.kick - dt);
     this.jump = Math.max(0, this.jump - dt);
     this.skill = Math.max(0, this.skill - dt);
@@ -366,8 +441,20 @@ export class PlayerAnimator {
     const still = 1 - move;
     p.legL[0] -= 5 * still * RAD;
     p.shinL[0] += 9 * still * RAD;
-    p.head[1] += Math.sin(this.time * 0.5) * 14 * still * RAD;
-    let lean = gait * move * 6 * RAD;
+    p.head[1] += Math.sin(this.time * 0.5) * 6 * still * RAD;
+    // Sigue el balón con la mirada
+    p.head[1] -= w.look * 0.55;
+    p.neck[1] -= w.look * 0.2;
+    p.chest[1] -= w.look * 0.14;
+    let lean = gait * move * 6 * RAD + w.push * (w.push > 0 ? 9 : 15) * RAD;
+    const brake = Math.max(0, -w.push) * move;
+    if (brake > 0.02) {
+      for (const s of ['L', 'R']) {
+        p[`leg${s}`][0] -= 20 * brake * RAD;
+        p[`shin${s}`][0] += 30 * brake * RAD;
+        p[`arm${s}`][2] += (s === 'L' ? 1 : -1) * 20 * brake * RAD;
+      }
+    }
     let roll = -w.lean * 11 * gait * RAD;
     let air = Math.max(0, Math.sin((this.phase * 2 + 0.16) * tau)) * 0.045 * gait * move;
 
@@ -389,7 +476,40 @@ export class PlayerAnimator {
     }
 
     const to = (n, a, k) => { for (let i = 0; i < 3; i++) p[n][i] = mix(p[n][i], a[i] * RAD, k); };
-    if (this.kick > 0) {
+    // Igual que `to`, pero en espejo cuando se le pega con la zurda
+    const to2 = (n, a, k) => {
+      if (!this.kickLeft) { to(n, a, k); return; }
+      const m = n.endsWith('R') ? `${n.slice(0, -1)}L` : n.endsWith('L') ? `${n.slice(0, -1)}R` : n;
+      to(m, [a[0], -a[1], -a[2]], k);
+    };
+    if (this.kick > 0 && this.kickKind === 'pase') {
+      // Pase con el borde interno: movimiento corto y pie abierto
+      const t = 1 - this.kick / KICK_TIME;
+      const k = Math.min(1, (1 - t) * 3);
+      to2('legR', [keys([[0, 16], [0.25, -24], [0.5, -40], [1, -12]], t), -38, -8], k);
+      to2('shinR', [keys([[0, 42], [0.25, 20], [0.5, 10], [1, 16]], t), 0, 0], k);
+      to2('footR', [-6, 0, 0], k);
+      to2('legL', [keys([[0, -10], [1, 2]], t), 0, 3], k);
+      to2('shinL', [18, 0, 0], k);
+      to2('armL', [keys([[0, 18], [0.5, -26], [1, -8]], t), 0, 30], k);
+      to2('armR', [keys([[0, -8], [0.5, 22], [1, 6]], t), 0, -24], k);
+      to2('chest', [4, keys([[0, -10], [0.5, 12], [1, 0]], t), 0], k);
+      air = mix(air, 0, k);
+    } else if (this.kick > 0 && this.kickKind === 'volea') {
+      // Volea: cuerpo inclinado y pierna extendida por el costado
+      const t = 1 - this.kick / KICK_TIME;
+      const k = Math.min(1, (1 - t) * 3);
+      to2('legR', [keys([[0, 10], [0.25, -52], [0.5, -84], [1, -20]], t), 0, -40], k);
+      to2('shinR', [keys([[0, 88], [0.25, 18], [0.5, 2], [1, 24]], t), 0, 0], k);
+      to2('footR', [32, 0, 0], k);
+      to2('shinL', [20, 0, 0], k);
+      to2('armL', [-20, 0, 78], k);
+      to2('armR', [24, 0, -52], k);
+      to2('chest', [0, keys([[0, -24], [0.5, 28], [1, 0]], t), 0], k);
+      roll += (this.kickLeft ? -1 : 1) * 20 * RAD * k;
+      lean -= 8 * RAD * k;
+      air = mix(air, 0, k);
+    } else if (this.kick > 0) {
       const t = 1 - this.kick / KICK_TIME;
       const k = Math.min(1, (1 - t) * 3.2);
       // El balón ya salió: la pierna pasa por el golpe enseguida y acompaña
@@ -407,6 +527,15 @@ export class PlayerAnimator {
       to('head', [14, 0, 0], k);
       lean -= 9 * RAD * k;
       air = mix(air, 0, k);
+    }
+    if (this.chest > 0) {
+      const t = 1 - this.chest / CHEST_TIME;
+      const k = keys([[0, 0], [0.18, 1], [0.6, 0.9], [1, 0]], t);
+      to('spine', [-16, 0, 0], k); to('chest', [-20, 0, 0], k); to('head', [34, 0, 0], k);
+      to('armL', [14, 0, 58], k); to('armR', [14, 0, -58], k);
+      to('foreL', [-46, 0, 0], k); to('foreR', [-46, 0, 0], k);
+      p.shinL[0] += 20 * k * RAD; p.shinR[0] += 20 * k * RAD;
+      p.legL[0] -= 12 * k * RAD; p.legR[0] -= 12 * k * RAD;
     }
     let spin = 0;
     if (this.skill > 0) {
@@ -485,6 +614,18 @@ export class PlayerAnimator {
         to('armR', [-162 + beat * 14, 0, -6], k); to('foreR', [-26 + beat * 20, 0, 0], k);
         to('armL', [-24, 0, 18], k); to('foreL', [-88, 0, 0], k);
         lift += Math.max(0, Math.sin(this.time * 7)) * 0.26 * k * (1 - move);
+      } else if (this.party === 3) { // de rodillas, con los puños apretados
+        to('legL', [4, 0, 12], k); to('legR', [4, 0, -12], k);
+        to('shinL', [96, 0, 0], k); to('shinR', [96, 0, 0], k);
+        to('footL', [44, 0, 0], k); to('footR', [44, 0, 0], k);
+        to('spine', [-12, 0, 0], k); to('chest', [-10, 0, 0], k); to('head', [-20, 0, 0], k);
+        to('armL', [-30, 0, 62 + beat * 5], k); to('armR', [-30, 0, -62 + beat * 5], k);
+        to('foreL', [-74, 0, 0], k); to('foreR', [-74, 0, 0], k);
+        air *= 1 - k;
+      } else if (this.party === 4) { // brazos cruzados, desafiante
+        to('armL', [-34, 0, 2], k); to('armR', [-44, 0, -2], k);
+        to('foreL', [-84, -66, 0], k); to('foreR', [-84, 66, 0], k);
+        to('head', [-9, Math.sin(this.time * 3) * 9, 0], k); to('chest', [-7, 0, 0], k);
       } else { // los dos brazos al cielo
         to('armL', [-158, 0, 26 + beat * 6], k); to('armR', [-158, 0, -26 + beat * 6], k);
         to('foreL', [-16, 0, 0], k); to('foreR', [-16, 0, 0], k);
@@ -497,6 +638,19 @@ export class PlayerAnimator {
       to('head', [34, 0, 0], k); to('spine', [10, 0, 0], k);
       to('armL', [6, 0, 34], k); to('armR', [6, 0, -34], k);
       to('foreL', [-62, -58, 0], k); to('foreR', [-62, 58, 0], k);
+    }
+
+    if (w.sign > 0.01) {
+      // Señales del árbitro
+      const k = w.sign;
+      if (this.signKind === 'whistle') {
+        to('armR', [-52, 0, 10], k); to('foreR', [-112, 30, 0], k); to('armL', [4, 0, 12], k);
+      } else if (this.signKind === 'point') {
+        to('armR', [-88, 0, -10], k); to('foreR', [-4, 0, 0], k); to('armL', [2, 0, 10], k);
+      } else {
+        to('armR', [-168, 0, -10], k); to('foreR', [-8, 0, 0], k); to('handR', [0, 0, 0], k); to('armL', [2, 0, 10], k);
+        to('head', [0, 0, 0], k);
+      }
     }
 
     if (this.fall > 0) {

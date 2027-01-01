@@ -243,6 +243,11 @@ button { touch-action: manipulation; }
 
 .options .mini-btn, #btnPause { padding: 9px 14px; font-size: 10px; }
 .mini-btn[hidden] { display: none; }
+.tuning .panel { display: flex; flex-direction: column; align-items: center; }
+.tuning .panel .version, .tuning .panel .keys, .tuning #overlayText { display: none; }
+.tuning .main-actions { order: 1; margin-top: 16px; }
+.tuning .options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: min(480px, 92vw); }
+.tuning .options .mini-btn { padding: 12px 10px; font-size: 11px; }
 .panel .keys { display: none; margin: 16px 0 0; font-size: 10px; font-weight: 600; }
 
 #overlayStats:empty { display: none; }
@@ -364,6 +369,9 @@ button { touch-action: manipulation; }
 #card i { width: 22px; height: 31px; border-radius: 3px; background: #ffd21f; transform: rotate(8deg); }
 #card.red i { background: #e5261f; }
 #card.second i { background: linear-gradient(115deg, #ffd21f 50%, #e5261f 50%); }
+/* Primeros planos: fuera los controles, y el nombre abajo para no tapar la tarjeta */
+.scene .bottom { visibility: hidden; }
+.scene #card { top: auto; bottom: 12%; }
 .no-hud #card, .replay #card { display: none; }
 
 #introCard {

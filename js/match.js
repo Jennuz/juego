@@ -7,7 +7,7 @@ import { HOME_KITS } from './players.js';
 import { HOME_NAME, TEAMS, teamById } from './teams.js';
 
 const LENGTHS = [2, 4, 6]; // minutos reales de todo el partido
-const GOAL_TIME = 3;
+const GOAL_TIME = 3.4;
 const BUTTONS = { suaves: 'TRANSPARENTES', minimos: 'CASI INVISIBLES', solidos: 'SÓLIDOS' };
 const TIMES = { noche: 'NOCHE', tarde: 'ATARDECER', dia: 'DÍA', lluvia: 'LLUVIA' };
 const KICKS = 5; // penales por equipo antes de la muerte súbita
@@ -16,7 +16,8 @@ const TIPS = [
   'PASE LARGO: MANTÉN APRETADO PASE',
   'EFECTO: MUEVE EL JOYSTICK A UN LADO JUSTO DESPUÉS DEL TIRO',
   'PICADA: TOQUE CORTO DE TIRO SI SALE EL PORTERO',
-  'OJO: BARRERSE POR DETRÁS ES FALTA Y TARJETA'
+  'OJO: BARRERSE POR DETRÁS ES FALTA Y TARJETA',
+  'EL FUERA DE JUEGO SE PUEDE APAGAR EN AJUSTES'
 ];
 const CARDS = { yellow: 'AMARILLA', red: 'ROJA DIRECTA', second: 'SEGUNDA AMARILLA' };
 const CUP_TIMES = ['dia', 'tarde', 'noche']; // la final siempre es de noche
@@ -58,6 +59,13 @@ export class Match {
       save('fm-time', this.hour);
       this._options();
     });
+    this.offside = load('fm-offside', '1') !== '0';
+    this._bind('optOffside', () => {
+      this.offside = !this.offside;
+      save('fm-offside', this.offside ? '1' : '0');
+      this._options();
+    });
+    this._bind('optSettings', () => this._settings());
     this._bind('btnClub', () => this.openClub());
     this._bind('optKit', () => { this.club.nextKit(); this.openClub(); });
     $('club').addEventListener('click', (e) => {
@@ -135,7 +143,8 @@ export class Match {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (e.code === 'Escape' || e.code === 'KeyP') {
-        if (this.state === 'paused') this.resume();
+        if (this.tuning) this._primary();
+        else if (this.state === 'paused') this.resume();
         else this.pause();
       } else if (e.code === 'Enter' && this.overlayOpen) {
         e.preventDefault();
@@ -155,6 +164,8 @@ export class Match {
     $('optLevel').textContent = `NIVEL: ${DIFFICULTIES[this.level].label}`;
     document.body.dataset.buttons = this.buttons;
     $('optButtons').textContent = `BOTONES: ${BUTTONS[this.buttons]}`;
+    $('optOffside').textContent = `FUERA DE JUEGO: ${this.offside ? 'SÍ' : 'NO'}`;
+    this.game.ai.offsideRule = this.offside;
     $('optLook').textContent = `JUGADORES: ${this.look.toUpperCase()}`;
     $('optTime').textContent = `AMBIENTE: ${TIMES[this.hour]}`;
     $('optRival').textContent = `RIVAL: ${this.rival.name} · ${this.rival.tag}`;
@@ -196,6 +207,7 @@ export class Match {
   }
 
   _primary() {
+    if (this.tuning) { this._show(...this.shown); return; }
     if (this.state === 'menu') { this.mode = 'friendly'; this.intro(); }
     else if (this.state === 'club') this.toMenu();
     else if (this.state === 'cup') {
@@ -213,7 +225,25 @@ export class Match {
     else if (this.state === 'half') this._secondHalf();
   }
 
+  /** Todo lo que se cambia pocas veces, en su propia pantalla. */
+  _settings() {
+    this.tuning = true;
+    $('overlayTitle').textContent = 'AJUSTES';
+    $('overlayText').textContent = '';
+    $('btnPlay').textContent = 'LISTO';
+    for (const id of ['overlayStats', 'league', 'bracket', 'club', 'confetti']) $(id).innerHTML = '';
+    for (const id of ['btnCup', 'btnLeague', 'btnClub', 'btnNewCup', 'btnQuit', 'btnCenter', 'optRival', 'optLevel', 'optSettings', 'optKit']) $(id).hidden = true;
+    for (const id of ['optOffside', 'optCamera', 'optButtons', 'optSound']) $(id).hidden = false;
+    $('optTime').hidden = $('optLook').hidden = this.state !== 'menu';
+    $('optLength').hidden = this.state === 'paused' || this.state === 'half';
+    $('overlay').classList.remove('cup', 'stats');
+    $('overlay').classList.add('tuning');
+  }
+
   _show(title, text, button, stats) {
+    this.tuning = false;
+    this.shown = [title, text, button, stats];
+    $('overlay').classList.remove('tuning');
     $('overlayTitle').textContent = title;
     $('overlayText').textContent = text;
     $('btnPlay').textContent = button;
@@ -232,12 +262,11 @@ export class Match {
     $('btnClub').hidden = !menu;
     $('btnClub').classList.toggle('ready', this.club.canBuy);
     $('optKit').hidden = !club;
-    $('optTime').hidden = !menu;
+    for (const id of ['optTime', 'optLook', 'optLength', 'optCamera', 'optSound', 'optButtons', 'optOffside']) $(id).hidden = true;
+    $('optSettings').hidden = club || this.state === 'over';
     $('overlay').classList.toggle('cup', cup || league);
     $('overlay').classList.toggle('stats', !!stats || club);
-    $('optCamera').hidden = $('optSound').hidden = $('optButtons').hidden = cup || club || league || this.state === 'over';
     $('btnCup').hidden = !menu;
-    $('optLook').hidden = !menu;
     $('btnCup').textContent = this.cup.active ? `TORNEO · ${this.cup.roundName}` : 'TORNEO';
     $('btnNewCup').hidden = !((cup && this.cup.active) || (league && this.league.active));
     $('optRival').hidden = !(menu || (this.state === 'over' && this.mode === 'friendly'));
@@ -246,7 +275,6 @@ export class Match {
     $('confetti').innerHTML = '';
     $('btnQuit').hidden = menu || club;
     $('btnCenter').hidden = this.state !== 'paused' || this.half === 4;
-    $('optLength').hidden = club || this.state === 'paused' || this.state === 'half';
     $('overlay').classList.add('open');
     document.body.classList.add('no-hud');
     this._options();
