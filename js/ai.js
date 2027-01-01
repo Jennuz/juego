@@ -9,7 +9,7 @@ const CONTROL_DIST = 1.3;
 
 export const DIFFICULTIES = {
   facil: { label: 'FÁCIL', speed: 0.86, react: 0.5, error: 0.13, tackle: 0.24, keeper: 3.4, reach: 1.1 },
-  normal: { label: 'NORMAL', speed: 0.95, react: 0.32, error: 0.075, tackle: 0.38, keeper: 4.4, reach: 1.2 },
+  normal: { label: 'NORMAL', speed: 0.98, react: 0.28, error: 0.065, tackle: 0.42, keeper: 4.9, reach: 1.2 },
   dificil: { label: 'DIFÍCIL', speed: 1.04, react: 0.18, error: 0.035, tackle: 0.52, keeper: 5.0, reach: 1.25 }
 };
 
@@ -39,6 +39,8 @@ export class MatchAI {
     this.away.rival = this.home;
     this.agents = [...this.home.agents, ...this.away.agents];
     this.user = this.agents.find((a) => a.user);
+    this.home.human = true;
+    this.switchCd = 0;
 
     this.kickoff('home');
   }
@@ -78,7 +80,9 @@ export class MatchAI {
       a.spot = null;
     }
     const team = this[teamName];
-    const taker = team.agents.find((a) => a.user) || team.agents.find((a) => a.role === 'MF');
+    for (const a of this.agents) { a.holding = false; a.sliding = 0; a.diveSide = 0; a.plan = null; }
+    const taker = team.agents.find((a) => a.role === 'MF');
+    if (this.home.human) this.setUser(this.home.agents.find((a) => a.role === 'MF'));
     taker.pos.x = 0;
     taker.pos.z = -1.2 * team.dir;
     taker.ent.root.rotation.y = team.dir > 0 ? 0 : Math.PI;
@@ -97,6 +101,71 @@ export class MatchAI {
 
   // ---------- Acciones del usuario ----------
 
+  /** Pasa el control a otro jugador del equipo local. */
+  setUser(agent) {
+    if (agent === this.user && agent.user) return;
+    this.user.user = false;
+    this.user.sprinting = false;
+    this.user.spot = null;
+    agent.user = true;
+    this.user = agent;
+    this.onEvent('switch', agent);
+  }
+
+  /** Entrega (o quita) el equipo local al usuario. Sin usuario, juegan las dos IA. */
+  setHuman(on) {
+    this.home.human = on;
+    this.user.user = on;
+  }
+
+  /** Cambio manual: el mejor ubicado para llegar al balón, sin repetir el actual. */
+  switchPlayer() {
+    let best = null;
+    let bestD = Infinity;
+    for (const a of this.home.agents) {
+      if (a === this.user || a.role === 'GK') continue;
+      const d = this._switchDist(a);
+      if (d < bestD) { bestD = d; best = a; }
+    }
+    if (best) this.setUser(best);
+    this.switchCd = 3;
+  }
+
+  _switchDist(a) {
+    const p = this.path[this.owner ? 0 : 5];
+    // Castiga a los que quedaron detrás de la jugada
+    const behind = (a.pos.z - p.z) * a.team.dir;
+    return hyp(a.pos, p) + clamp(behind, 0, 8) * 0.5;
+  }
+
+  _autoSwitch(dt) {
+    this.switchCd = Math.max(0, this.switchCd - dt);
+    if (!this.home.human || this.switchCd > 0 || this.user.sliding > 0) return;
+    if (this.lastTeam === this.home || (this.owner && this.owner.holding)) return;
+    const mine = this._switchDist(this.user);
+    if (mine < 8) return;
+    let best = null;
+    let bestD = mine * 0.6;
+    for (const a of this.home.agents) {
+      if (a === this.user || a.role === 'GK') continue;
+      const d = this._switchDist(a);
+      if (d < bestD) { bestD = d; best = a; }
+    }
+    if (best) {
+      this.setUser(best);
+      this.switchCd = 1.6;
+    }
+  }
+
+  /** Barrida del usuario. Devuelve false si no puede hacerla ahora. */
+  userSlide() {
+    const u = this.user;
+    if (u.stun > 0 || u.sliding > 0 || this.owner === u) return false;
+    u.sliding = 0.5;
+    u.tackleCd = 0;
+    return true;
+  }
+
   userCanKick() {
     const d = hyp(this.user.pos, this.ball);
     if (this.owner && this.owner !== this.user) return false;
@@ -112,9 +181,9 @@ export class MatchAI {
       const d = hyp(m.pos, this.ball);
       if (d < 2 || d > 45) continue;
       const dot = ((m.pos.x - this.ball.x) * dir.x + (m.pos.z - this.ball.z) * dir.z) / d;
-      if (dot < 0.5) continue;
       const pass = this._evalPass(this.user, m);
-      const score = dot * 2.2 + pass.safety * 0.6 - d * 0.012 - (m.role === 'GK' ? 0.6 : 0);
+      // Primero los que están en la dirección pedida; si no hay, el mejor de los demás
+      const score = (dot < 0.5 ? -5 : 0) + dot * 2.2 + pass.safety * 0.6 - d * 0.012 - (m.role === 'GK' ? 0.6 : 0);
       if (score > bestScore) { bestScore = score; best = pass; }
     }
     if (!best) return false;
@@ -122,9 +191,9 @@ export class MatchAI {
     return true;
   }
 
-  userKicked() {
+  userKicked(isShot) {
     this._kicked(this.user);
-    this.onEvent('shot', this.user);
+    if (isShot) this.onEvent('shot', this.user);
   }
 
   /** El usuario pide el balón a un compañero. */
@@ -145,10 +214,17 @@ export class MatchAI {
       a.noControl = Math.max(0, a.noControl - dt);
       a.tackleCd = Math.max(0, a.tackleCd - dt);
       a.stun = Math.max(0, a.stun - dt);
+      a.diveSide = 0;
+      if (a.sliding > 0) {
+        a.sliding = Math.max(0, a.sliding - dt);
+        // Barrerse sin llegar al balón te deja un momento en el suelo
+        if (a.sliding === 0 && this.owner !== a) a.stun = 0.55;
+      }
     }
 
     this._updateOwner();
     this._predictBall();
+    this._autoSwitch(dt);
 
     for (const team of [this.home, this.away]) this._updateTeam(team, dt);
     this._separate();
@@ -161,7 +237,10 @@ export class MatchAI {
     else if (changed) this.onEvent('turnover', a);
     this.owner = a;
     this.lastTeam = a.team;
+    this.lastTouch = a;
     this.receiver = null;
+    a.sliding = 0;
+    if (a.team.human && !a.user && a.role !== 'GK') this.setUser(a);
     a.carryTime = 0;
     a.holdTime = 0;
     a.plan = null;
@@ -178,7 +257,7 @@ export class MatchAI {
     if (this.owner) {
       // Entradas de los rivales cercanos
       for (const a of this.owner.team.rival.agents) {
-        if (a.tackleCd > 0 || a.stun > 0 || hyp(a.pos, this.ball) > 1.25) continue;
+        if (a.tackleCd > 0 || a.stun > 0 || hyp(a.pos, this.ball) > (a.sliding > 0 ? 1.8 : 1.25)) continue;
         this._tackle(a, this.owner);
         if (!this.owner || this.owner === a) break;
       }
@@ -214,7 +293,7 @@ export class MatchAI {
   }
 
   _tackle(a, victim) {
-    let chance = a.user ? 0.62 : a.team.skill.tackle;
+    let chance = a.sliding > 0 ? 0.72 : a.user ? 0.5 : a.team.skill.tackle;
     if (victim.user && victim.sprinting) chance += 0.1; // el balón va más suelto
     if (victim.carryTime < 0.35) chance *= 0.4;
     a.tackleCd = a.user ? 0.55 : 0.95;
@@ -234,6 +313,7 @@ export class MatchAI {
     if (onTarget) this.onEvent('save', k);
     if (speed > 17 && Math.random() < 0.55) {
       // Rechace hacia un costado
+      this.lastTouch = k;
       const side = Math.sign(this.ball.x - k.pos.x) || 1;
       this.ballVel.x = side * (7 + Math.random() * 5);
       this.ballVel.z = k.team.dir * (3 + Math.random() * 6);
@@ -552,6 +632,8 @@ export class MatchAI {
     this.owner = null;
     this.receiver = null;
     this.lastTeam = a.team;
+    this.lastTouch = a;
+    this.onEvent('kick', a);
     a.noControl = 0.5;
     a.holding = false;
     a.spot = null;
@@ -709,6 +791,10 @@ export class MatchAI {
       k.shotSeen += dt;
       if (k.shotSeen > k.team.skill.react * 0.55) {
         this._moveTo(k, shot, k.team.skill.keeper, dt, 0.05, 40);
+        // Estirada: lado según hacia dónde mira el portero
+        const yaw = k.ent.root.rotation.y;
+        const side = (shot.x - k.pos.x) * Math.cos(yaw) - (shot.z - k.pos.z) * Math.sin(yaw);
+        k.diveSide = Math.abs(side) > 0.5 ? Math.sign(side) : 0;
       }
       return;
     }
