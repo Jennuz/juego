@@ -2,7 +2,7 @@
 
 const SECONDS = 3.6;
 const SPEED = 0.55;
-// Giros de huesos que usa el animador
+// Giros de huesos que usa el animador de los robots
 const TRACKS = [
   ['legL', 'x'], ['legR', 'x'], ['shinL', 'x'], ['shinR', 'x'], ['armL', 'x'], ['armL', 'z'],
   ['armR', 'x'], ['armR', 'z'], ['foreL', 'x'], ['foreR', 'x'], ['head', 'x'], ['head', 'y'], ['hips', 'y']
@@ -32,7 +32,7 @@ export class Replay {
       if (!p) continue;
       v.push(p.position.y, p.rotation.x, p.rotation.z);
       const b = a.ent.animator.bones;
-      for (const [bone, axis] of TRACKS) v.push(b[bone].rotation[axis]);
+      for (const [bone, axis] of a.ent.animator.tracks || TRACKS) v.push(b[bone].rotation[axis]);
     }
     this.frames.push({ t: this.time, v });
     while (this.frames[0].t < this.time - SECONDS) this.frames.shift();
@@ -82,7 +82,7 @@ export class Replay {
       p.rotation.x = next();
       p.rotation.z = next();
       const bones = g.ent.animator.bones;
-      for (const [bone, axis] of TRACKS) bones[bone].rotation[axis] = next();
+      for (const [bone, axis] of g.ent.animator.tracks || TRACKS) bones[bone].rotation[axis] = next();
     }
     return this.at < f[f.length - 1].t;
   }

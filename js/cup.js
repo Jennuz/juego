@@ -87,7 +87,7 @@ export class Cup {
   html() {
     const team = (id, goals, other) => {
       if (!id) return '<li class="tbd">POR DEFINIR</li>';
-      const t = id === YOU ? { name: HOME_NAME, color: '#c98a5e' } : teamById(id);
+      const t = id === YOU ? { name: HOME_NAME, color: '#f4f4f2' } : teamById(id);
       const cls = [id === YOU ? 'you' : '', goals !== undefined && goals < other ? 'lost' : ''].join(' ');
       return `<li class="${cls}"><i style="background:${t.color}"></i>${t.name}<b>${goals ?? ''}</b></li>`;
     };

@@ -1,0 +1,447 @@
+// Futbolistas: carga de modelos, uniformes pintados por código y animación del cuerpo.
+
+const URL_OF = (f) => new URL(`../assets/players/${f}`, import.meta.url).href;
+const SIZE = 1024; // medida en que se dibuja el uniforme
+const RES = (navigator.deviceMemory || 8) <= 4 ? 512 : 1024; // textura real, menor en teléfonos modestos
+const STATURE = 1.13; // algo más grandes que lo real, para distinguirlos con la cámara lejos
+const BODIES = ['a', 'b', 'c'];
+const HAIR_COLORS = { negro: [0.28, 0.25, 0.24], castano: [0.75, 0.55, 0.42], rubio: [1.7, 1.3, 0.75], claro: [1.15, 0.85, 0.6] };
+
+// Cuerpo, peinado (null: rapado), color de pelo y altura de cada jugador: local y visita, el último es el portero
+const LOOKS = [
+  ['b', null, 'negro', 1.84], ['a', 'short04', 'castano', 1.88], ['c', 'short03', 'negro', 1.8],
+  ['a', 'short03', 'rubio', 1.83], ['b', 'afro01', 'negro', 1.86], ['c', 'short04', 'negro', 1.93],
+  ['c', 'short04', 'castano', 1.87], ['b', 'short04', 'negro', 1.9], ['a', null, 'castano', 1.81],
+  ['b', 'afro01', 'negro', 1.83], ['c', 'short03', 'claro', 1.85], ['a', 'short04', 'claro', 1.94]
+];
+const NUMBERS = [10, 2, 4, 7, 9, 1];
+
+export const HOME_KIT = { shirt: '#f4f4f2', trim: '#d3202e', shorts: '#15233f', socks: '#f4f4f2', number: '#15233f', pattern: 'sash', boots: '#c8ff45' };
+const HOME_GK = { shirt: '#ff8a1f', trim: '#1b1b1b', shorts: '#1b1b1b', socks: '#ff8a1f', number: '#1b1b1b', pattern: 'plain', boots: '#ffffff' };
+const AWAY_GK = { shirt: '#3d4653', trim: '#c9d4dd', shorts: '#3d4653', socks: '#3d4653', number: '#ffffff', pattern: 'plain', boots: '#ffffff' };
+
+/** Dibuja el uniforme completo sobre el atlas: camiseta, pantalón, medias y botines. */
+function paintKit(ctx, kit, number, detail) {
+  const fill = (c, x, y, w, h) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+  ctx.globalCompositeOperation = 'source-over';
+  fill(kit.shirt, 0, 0, SIZE, 412);
+  const backX = 186;
+  const frontX = 577;
+  for (const cx of [backX, frontX]) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(cx - 185, 0, 370, 405);
+    ctx.clip();
+    if (kit.pattern === 'stripes') for (let i = -3; i <= 3; i++) fill(kit.trim, cx + i * 66 - 15, 0, 30, 405);
+    if (kit.pattern === 'hoops') for (let y = 90; y < 400; y += 92) fill(kit.trim, cx - 185, y, 370, 42);
+    if (kit.pattern === 'halves') fill(kit.trim, cx, 0, 185, 405);
+    if (kit.pattern === 'band') fill(kit.trim, cx - 185, 150, 370, 78);
+    if (kit.pattern === 'sash' && cx === frontX) {
+      ctx.translate(cx, 200);
+      ctx.rotate(-0.72);
+      fill(kit.trim, -320, -34, 640, 68);
+    }
+    ctx.restore();
+    fill(kit.trim, cx - 160, 376, 320, 14);
+  }
+  // Mangas
+  fill(kit.pattern === 'halves' ? kit.trim : kit.shirt, 735, 90, SIZE - 735, 320);
+  for (const y of [112, 262]) {
+    ctx.strokeStyle = kit.trim;
+    ctx.lineWidth = 16;
+    ctx.beginPath();
+    ctx.ellipse(868, y + 132, 92, 84, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Número y escudo
+  const outlined = (text, size, x, y) => {
+    ctx.font = `900 ${size}px "Arial Narrow", Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = size * 0.14;
+    ctx.strokeStyle = kit.shirt;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = kit.number;
+    ctx.fillText(text, x, y);
+  };
+  outlined(String(number), 190, backX, 200);
+  outlined(String(number), 62, frontX - 48, 128);
+  ctx.fillStyle = kit.number;
+  ctx.beginPath();
+  ctx.moveTo(frontX + 34, 108); ctx.lineTo(frontX + 74, 108); ctx.lineTo(frontX + 74, 134);
+  ctx.quadraticCurveTo(frontX + 70, 152, frontX + 54, 160);
+  ctx.quadraticCurveTo(frontX + 38, 152, frontX + 34, 134);
+  ctx.fill();
+  // Pantalón
+  fill(kit.shorts, 0, 412, 850, 380);
+  for (const x of [207, 602]) fill(kit.trim, x, 412, 18, 380); // costura exterior de cada pierna
+  // Medias con vuelta de color
+  fill(kit.socks, 0, 796, 470, 228);
+  fill(kit.trim, 0, 796, 470, 34);
+  fill(kit.trim, 0, 846, 470, 10);
+  fill(kit.boots, 474, 796, 320, 228);
+  fill('#ffffff', 870, 300, 154, 150);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.drawImage(detail, 0, 0, SIZE, SIZE);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+const loadImage = (src) => new Promise((ok, fail) => {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => ok(img);
+  img.onerror = () => fail(new Error(`No cargó ${src}`));
+  img.src = src;
+});
+
+/** Fábrica de futbolistas: modelos y materiales compartidos entre los doce. */
+export class PlayerFactory {
+  constructor(scene) {
+    this.scene = scene;
+    this.hair = {};
+    this.kits = [];
+  }
+
+  async load() {
+    const root = URL_OF('');
+    const [detail, ...bodies] = await Promise.all([
+      loadImage(URL_OF('kit-detail.webp')),
+      ...BODIES.map((b) => BABYLON.SceneLoader.LoadAssetContainerAsync(root, `player-${b}.glb`, this.scene))
+    ]);
+    this.detail = detail;
+    this.bodies = Object.fromEntries(BODIES.map((b, i) => [b, bodies[i]]));
+    this.skins = Object.fromEntries(BODIES.map((b) => {
+      const m = this._material(`skin_${b}`, 0.13, 22);
+      m.diffuseTexture = new BABYLON.Texture(URL_OF(`skin-${b}.webp`), this.scene, false, false);
+      return [b, m];
+    }));
+  }
+
+  _material(name, shine, power) {
+    const m = new BABYLON.StandardMaterial(name, this.scene);
+    m.specularColor = new BABYLON.Color3(shine, shine, shine);
+    m.specularPower = power;
+    m.emissiveColor = new BABYLON.Color3(0.1, 0.1, 0.11); // luz rebotada, suaviza las sombras de la cara
+    return m;
+  }
+
+  _hairMaterial(style, color) {
+    const key = `${style}_${color}`;
+    if (!this.hair[key]) {
+      const m = this._material(`hair_${key}`, 0.12, 30);
+      m.diffuseTexture = new BABYLON.Texture(URL_OF(`hair-${style}.webp`), this.scene, false, false);
+      m.diffuseTexture.hasAlpha = true;
+      m.transparencyMode = BABYLON.Material.MATERIAL_ALPHATEST;
+      m.alphaCutOff = 0.35;
+      m.backFaceCulling = false;
+      m.diffuseColor = new BABYLON.Color3(...HAIR_COLORS[color]);
+      this.hair[key] = m;
+    }
+    return this.hair[key];
+  }
+
+  /** index: 0-5 locales, 6-11 visitantes. */
+  create(name, index, parent) {
+    const [body, style, color, height] = LOOKS[index];
+    const clone = this.bodies[body].instantiateModelsToScene((n) => `${name}_${n}`, false);
+    const model = clone.rootNodes[0];
+    const pivot = new BABYLON.TransformNode(`${name}_pivot`, this.scene);
+    pivot.parent = parent;
+    model.parent = pivot;
+    const size = model.getChildMeshes(false).find((m) => m.name.endsWith('part_skin')).getBoundingInfo().boundingBox.maximum.y;
+    model.scaling.scaleInPlace((height * STATURE) / size);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = RES;
+    const tex = new BABYLON.DynamicTexture(`${name}_kit`, canvas, this.scene, true);
+    tex.anisotropicFilteringLevel = 4;
+    const kit = this._material(`${name}_kit`, 0.06, 14);
+    kit.diffuseTexture = tex;
+    kit.backFaceCulling = false;
+    kit.twoSidedLighting = true;
+    this.kits[index] = tex;
+
+    const meshes = [];
+    for (const mesh of model.getChildMeshes(false)) {
+      const part = mesh.name.slice(mesh.name.indexOf('part_') + 5);
+      if (part.startsWith('hair_') && part !== `hair_${style}`) { mesh.dispose(); continue; }
+      mesh.material = part === 'skin' ? this.skins[body] : part === 'kit' ? kit : this._hairMaterial(style, color);
+      // Las poses se salen de la caja original: no recortar por cámara
+      mesh.alwaysSelectAsActiveMesh = true;
+      meshes.push(mesh);
+    }
+    return { pivot, meshes, animator: new PlayerAnimator(model, pivot, index % 6 === 5) };
+  }
+
+  paint(index, kit) {
+    const tex = this.kits[index];
+    if (!tex) return;
+    const ctx = tex.getContext();
+    ctx.setTransform(RES / SIZE, 0, 0, RES / SIZE, 0, 0);
+    paintKit(ctx, kit, NUMBERS[index % 6], this.detail);
+    tex.update(false);
+  }
+
+  paintHome() { for (let i = 0; i < 6; i++) this.paint(i, i === 5 ? HOME_GK : HOME_KIT); }
+
+  paintAway(kit) { for (let i = 6; i < 12; i++) this.paint(i, i === 11 ? { ...AWAY_GK, ...kit.keeper } : kit); }
+}
+
+// ---------- animación
+
+const BONES = [
+  'hips', 'spine', 'chest', 'neck', 'head', 'armL', 'foreL', 'handL', 'armR', 'foreR', 'handR',
+  'legL', 'shinL', 'footL', 'legR', 'shinR', 'footR'
+];
+const KICK_TIME = 0.46;
+const JUMP_TIME = 0.55;
+const RAD = Math.PI / 180;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const mix = (a, b, k) => a + (b - a) * k;
+
+// Ángulos en grados durante un ciclo de zancada, desde que el pie toca el suelo
+const WALK = { hip: [26, 15, 1, -13, -6, 14, 28, 29], knee: [4, 14, 9, 9, 40, 60, 36, 6], foot: [-2, -4, -9, 4, 20, 6, -4, -4] };
+const RUN = { hip: [36, 15, -10, -27, -14, 20, 54, 55], knee: [20, 38, 24, 14, 72, 110, 96, 44], foot: [-4, -18, -4, 32, 28, 12, -6, -6] };
+
+/** Curva periódica suave (Catmull-Rom) por ocho puntos. */
+function curve(p, t) {
+  const x = (t - Math.floor(t)) * 8;
+  const i = Math.floor(x);
+  const f = x - i;
+  const [a, b, c, d] = [p[(i + 7) % 8], p[i % 8], p[(i + 1) % 8], p[(i + 2) % 8]];
+  return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+}
+
+/** Interpola una lista de [tiempo, valor]. */
+function keys(list, t) {
+  for (let i = 1; i < list.length; i++) {
+    if (t <= list[i][0]) {
+      const k = (t - list[i - 1][0]) / (list[i][0] - list[i - 1][0]);
+      return mix(list[i - 1][1], list[i][1], k * k * (3 - 2 * k));
+    }
+  }
+  return list[list.length - 1][1];
+}
+
+export class PlayerAnimator {
+  constructor(model, pivot, keeper) {
+    this.pivot = pivot;
+    this.keeper = keeper;
+    this.phase = Math.random();
+    this.time = Math.random() * 10;
+    this.party = Math.floor(Math.random() * 3);
+    this.kick = 0;
+    this.jump = 0;
+    this.w = { move: 0, run: 0, slide: 0, dive: 0, happy: 0, sad: 0, hold: 0, over: 0, lean: 0 };
+    this.bones = {};
+    for (const node of model.getDescendants(false)) {
+      const at = node.name.indexOf('bone_');
+      if (at < 0) continue;
+      const name = node.name.slice(at + 5);
+      if (!BONES.includes(name)) continue;
+      node.rotationQuaternion = null;
+      node.rotation.set(0, 0, 0);
+      this.bones[name] = node;
+    }
+    this.ready = BONES.every((b) => this.bones[b]);
+    this.tracks = BONES.flatMap((b) => ['x', 'y', 'z'].map((axis) => [b, axis]));
+    const b = this.bones;
+    this.thigh = b.shinL.position.length();
+    this.shank = b.footL.position.length();
+    this.scale = model.scaling.y;
+    this.pose = Object.fromEntries(BONES.map((n) => [n, [0, 0, 0]]));
+  }
+
+  startKick() { this.kick = KICK_TIME; }
+
+  startHeader() { this.jump = JUMP_TIME; }
+
+  /** state: { speed, forward, turn, sliding, diveSide, holding, overhead, celebrating, sad } */
+  update(dt, state) {
+    if (!this.ready) return;
+    const w = this.w;
+    const ease = (k, to, rate) => { w[k] += (to - w[k]) * (1 - Math.exp(-dt * rate)); };
+    const v = state.speed;
+    ease('move', clamp(v / 1.6, 0, 1), 10);
+    ease('run', clamp((v - 1.8) / 5.5, 0, 1.15), 8);
+    ease('slide', state.sliding ? 1 : 0, state.sliding ? 18 : 6);
+    ease('dive', state.diveSide || 0, state.diveSide ? 13 : 4);
+    ease('happy', state.celebrating ? 1 : 0, 6);
+    ease('sad', state.sad ? 1 : 0, 3);
+    ease('hold', state.holding && !state.overhead ? 1 : 0, 14);
+    ease('over', state.overhead ? 1 : 0, 14);
+    ease('lean', clamp(state.turn || 0, -1, 1), 7);
+    this.kick = Math.max(0, this.kick - dt);
+    this.jump = Math.max(0, this.jump - dt);
+    this.time += dt;
+    // La zancada se alarga con la velocidad, así el pie no patina
+    const back = (state.forward ?? 1) < -0.3;
+    this.phase += (dt * v / (1 + 0.32 * v)) * (back ? -1 : 1);
+
+    const p = this.pose;
+    for (const n of BONES) p[n].fill(0);
+    const { move, run } = w;
+    const gait = Math.min(1, run);
+    const amp = move * (1 + Math.max(0, run - 1) * 0.5) * (back ? 0.6 : 1);
+    const breath = Math.sin(this.time * 1.9);
+    const tau = Math.PI * 2;
+
+    for (const [s, off] of [['L', 0], ['R', 0.5]]) {
+      const t = this.phase + off;
+      const at = (k) => mix(curve(WALK[k], t), curve(RUN[k], t), gait) * amp * RAD;
+      p[`leg${s}`][0] = -at('hip');
+      p[`shin${s}`][0] = Math.max(0, at('knee'));
+      p[`foot${s}`][0] = at('foot');
+      // Brazo contrario a la pierna, con el codo doblado al correr
+      const swing = Math.cos((t - 0.9) * tau);
+      const side = s === 'L' ? 1 : -1;
+      p[`arm${s}`][0] = (swing * mix(20, 46, gait) + 6 * gait) * amp * RAD;
+      p[`arm${s}`][2] = side * mix(7 + breath * 0.6, 13, gait) * RAD;
+      p[`fore${s}`][0] = -mix(12, mix(20, 92, gait) - swing * 16 * gait, move) * RAD;
+      p[`fore${s}`][1] = -side * 14 * gait * RAD;
+      p[`hand${s}`][0] = -8 * RAD;
+    }
+    const sway = Math.sin(this.phase * tau);
+    p.hips[1] = sway * mix(4, 9, gait) * amp * RAD;
+    p.hips[2] = Math.cos(this.phase * tau) * 3 * amp * RAD;
+    p.spine[0] = (mix(1, 5, gait) * move + breath * 0.5) * RAD;
+    p.chest[0] = mix(0, 4, gait) * move * RAD;
+    p.chest[1] = -sway * mix(7, 17, gait) * amp * RAD;
+    p.head[1] = sway * mix(3, 8, gait) * amp * RAD;
+    p.head[0] = -mix(0, 8, gait) * move * RAD;
+    // Parado: peso en una pierna y cabeza atenta
+    const still = 1 - move;
+    p.legL[0] -= 5 * still * RAD;
+    p.shinL[0] += 9 * still * RAD;
+    p.head[1] += Math.sin(this.time * 0.5) * 14 * still * RAD;
+    let lean = gait * move * 6 * RAD;
+    let roll = -w.lean * 11 * gait * RAD;
+    let air = Math.max(0, Math.sin((this.phase * 2 + 0.16) * tau)) * 0.045 * gait * move;
+
+    if (this.keeper) {
+      // Portero en guardia: rodillas flexionadas y manos listas
+      const g = (1 - gait) * (1 - Math.min(1, Math.abs(w.dive) + w.happy + w.sad + w.hold + w.over));
+      for (const s of ['L', 'R']) {
+        const side = s === 'L' ? 1 : -1;
+        p[`leg${s}`][0] -= 34 * g * RAD;
+        p[`leg${s}`][2] += side * 10 * g * RAD;
+        p[`shin${s}`][0] += 52 * g * RAD;
+        p[`foot${s}`][0] -= 20 * g * RAD;
+        p[`arm${s}`][0] -= 28 * g * RAD;
+        p[`arm${s}`][2] += side * 24 * g * RAD;
+        p[`fore${s}`][0] -= 38 * g * RAD;
+      }
+      p.spine[0] += 16 * g * RAD;
+      p.head[0] -= 12 * g * RAD;
+    }
+
+    const to = (n, a, k) => { for (let i = 0; i < 3; i++) p[n][i] = mix(p[n][i], a[i] * RAD, k); };
+    if (this.kick > 0) {
+      const t = 1 - this.kick / KICK_TIME;
+      const k = Math.min(1, (1 - t) * 3.2);
+      // El balón ya salió: la pierna pasa por el golpe enseguida y acompaña
+      to('legR', [keys([[0, 22], [0.2, -38], [0.48, -82], [1, -20]], t), 0, -6], k);
+      to('shinR', [keys([[0, 92], [0.2, 30], [0.4, 4], [1, 30]], t), 0, 0], k);
+      to('footR', [32, 0, 0], k);
+      to('legL', [keys([[0, -14], [0.4, 6], [1, 4]], t), 0, 4], k);
+      to('shinL', [keys([[0, 26], [0.5, 14], [1, 10]], t), 0, 0], k);
+      to('armL', [keys([[0, 40], [0.45, -62], [1, -20]], t), 0, 48], k);
+      to('foreL', [-28, 0, 0], k);
+      to('armR', [keys([[0, -20], [0.45, 48], [1, 10]], t), 0, -32], k);
+      to('foreR', [-30, 0, 0], k);
+      to('spine', [keys([[0, -10], [0.45, 14], [1, 5]], t), 0, 0], k);
+      to('chest', [0, keys([[0, -22], [0.45, 24], [1, 0]], t), 0], k);
+      to('head', [14, 0, 0], k);
+      lean -= 9 * RAD * k;
+      air = mix(air, 0, k);
+    }
+    let lift = 0;
+    if (this.jump > 0) {
+      const t = 1 - this.jump / JUMP_TIME;
+      const k = Math.min(1, (1 - t) * 4);
+      lift += Math.sin((0.3 + t * 0.7) * Math.PI) * 0.55;
+      const snap = keys([[0, -20], [0.35, 26], [1, 6]], t);
+      to('spine', [snap, 0, 0], k); to('chest', [snap * 0.6, 0, 0], k); to('head', [snap * 0.9, 0, 0], k);
+      to('armL', [-42, 0, 52], k); to('armR', [-42, 0, -52], k);
+      to('foreL', [-62, 0, 0], k); to('foreR', [-62, 0, 0], k);
+      to('legL', [12, 0, 3], k); to('legR', [-8, 0, -3], k);
+      to('shinL', [62, 0, 0], k); to('shinR', [34, 0, 0], k);
+      to('footL', [28, 0, 0], k); to('footR', [28, 0, 0], k);
+    }
+    if (w.hold > 0.01) {
+      const k = w.hold;
+      to('armL', [-42, 0, 6], k); to('armR', [-42, 0, -6], k);
+      to('foreL', [-78, -24, 0], k); to('foreR', [-78, 24, 0], k);
+    }
+    if (w.over > 0.01) {
+      const k = w.over;
+      to('armL', [-172, 0, 10], k); to('armR', [-172, 0, -10], k);
+      to('foreL', [-44, 0, 0], k); to('foreR', [-44, 0, 0], k);
+      to('spine', [-9, 0, 0], k); to('legL', [-12, 0, 0], k); to('legR', [10, 0, 0], k);
+    }
+    let drop = 0;
+    if (w.slide > 0.01) {
+      const k = w.slide;
+      to('legR', [-64, 0, -4], k); to('shinR', [6, 0, 0], k); to('footR', [8, 0, 0], k);
+      to('legL', [-36, 0, 10], k); to('shinL', [98, 0, 0], k); to('footL', [30, 0, 0], k);
+      to('armL', [52, 0, 34], k); to('foreL', [-12, 0, 0], k);
+      to('armR', [-30, 0, -46], k); to('foreR', [-34, 0, 0], k);
+      to('spine', [22, 0, 0], k); to('chest', [14, 0, 0], k); to('head', [14, 0, 0], k);
+      lean = mix(lean, -52 * RAD, k);
+      roll = mix(roll, 14 * RAD, k);
+      drop = k;
+    }
+    const d = Math.min(1, Math.abs(w.dive));
+    if (d > 0.01) {
+      const s = Math.sign(w.dive);
+      to('armL', [-164, 0, 8], d); to('armR', [-164, 0, -8], d);
+      to('foreL', [-8, 0, 0], d); to('foreR', [-8, 0, 0], d);
+      to('legL', [s > 0 ? -50 : 8, 0, 6], d); to('shinL', [s > 0 ? 72 : 16, 0, 0], d);
+      to('legR', [s > 0 ? 8 : -50, 0, -6], d); to('shinR', [s > 0 ? 16 : 72, 0, 0], d);
+      to('footL', [30, 0, 0], d); to('footR', [30, 0, 0], d);
+      to('spine', [-6, 0, 0], d); to('head', [-16, 0, 0], d);
+      roll = mix(roll, -s * 72 * RAD, d);
+      lift = mix(lift, 0.42, d);
+      lean *= 1 - d;
+    }
+    if (w.happy > 0.01) {
+      const k = w.happy;
+      const beat = Math.sin(this.time * 9);
+      if (this.party === 0) { // brazos abiertos, como avión
+        to('armL', [-14, 0, 86 + beat * 7], k); to('armR', [-14, 0, -86 + beat * 7], k);
+        to('foreL', [-6, 0, 0], k); to('foreR', [-6, 0, 0], k);
+        to('head', [-16, 0, 0], k);
+      } else if (this.party === 1) { // puño arriba
+        to('armR', [-162 + beat * 14, 0, -6], k); to('foreR', [-26 + beat * 20, 0, 0], k);
+        to('armL', [-24, 0, 18], k); to('foreL', [-88, 0, 0], k);
+        lift += Math.max(0, Math.sin(this.time * 7)) * 0.26 * k * (1 - move);
+      } else { // los dos brazos al cielo
+        to('armL', [-158, 0, 26 + beat * 6], k); to('armR', [-158, 0, -26 + beat * 6], k);
+        to('foreL', [-16, 0, 0], k); to('foreR', [-16, 0, 0], k);
+        to('head', [-22, 0, 0], k);
+        lift += Math.max(0, Math.sin(this.time * 7)) * 0.2 * k * (1 - move);
+      }
+    }
+    if (w.sad > 0.01) {
+      const k = w.sad;
+      to('head', [34, 0, 0], k); to('spine', [10, 0, 0], k);
+      to('armL', [6, 0, 34], k); to('armR', [6, 0, -34], k);
+      to('foreL', [-62, -58, 0], k); to('foreR', [-62, 58, 0], k);
+    }
+
+    for (const n of BONES) this.bones[n].rotation.set(p[n][0], p[n][1], p[n][2]);
+
+    // La cadera baja lo justo para que el pie más bajo pise el césped
+    const reach = (s) => {
+      const hip = p[`leg${s}`][0];
+      return this.thigh * Math.cos(hip) * Math.cos(p[`leg${s}`][2]) + this.shank * Math.cos(hip + p[`shin${s}`][0]);
+    };
+    const full = this.thigh + this.shank;
+    const ground = (Math.max(reach('L'), reach('R')) - full) * this.scale;
+    const grounded = (1 - drop) * (1 - d);
+    this.pivot.position.y = ground * grounded + air + lift - drop * 0.3 * this.scale;
+    this.pivot.rotation.x = lean;
+    this.pivot.rotation.z = roll;
+  }
+}
