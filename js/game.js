@@ -4,8 +4,9 @@ import { RobotAnimator } from './animator.js';
 import { GameAudio } from './audio.js';
 import { Match } from './match.js';
 import { Replay } from './replay.js';
-import { nameOf, recolor } from './teams.js';
-import { PlayerFactory, REFEREE, homeKitFor } from './players.js';
+import { HOME_NAME, nameOf, recolor } from './teams.js';
+import { PlayerFactory, REFEREE, homeKitFor, lookOf } from './players.js';
+import { Commentary } from './commentary.js';
 import { Referee } from './referee.js';
 
 export const MODEL_URLS = {
@@ -75,6 +76,7 @@ export class FootballGame {
     this._buildOffsideLine();
     this.audio = new GameAudio();
     this.replay = new Replay(this);
+    this.comment = new Commentary(this);
     this.match = new Match(this, this.audio);
 
     this.controls.onPass = () => this.passDown();
@@ -112,7 +114,7 @@ export class FootballGame {
   setRival(team) {
     if (this.rival === team) return;
     this.rival = team;
-    this.stadium.setAwayFans(team.fans);
+    this.stadium.setAway(team);
     this._paintRival();
   }
 
@@ -130,8 +132,10 @@ export class FootballGame {
   }
 
   paintHome() {
-    if (!this.factory || !this.factory.detail || !this.club || !this.rival) return;
+    if (!this.club || !this.rival) return;
     const kit = homeKitFor(this.club.kit, this.rival.kit);
+    if (kit !== this.fansKit) { this.fansKit = kit; this.stadium.setHome(kit, HOME_NAME); }
+    if (!this.factory || !this.factory.detail) return;
     if (kit === this.homeKitShown) return;
     this.homeKitShown = kit;
     this.factory.paintHome(kit);
@@ -176,13 +180,43 @@ export class FootballGame {
     this.demo = on;
     this.passHold = this.after = null;
     this.ai.resetSquads();
+    if (this.humans) this.ai.agents.forEach((a) => { if (this.humans[this.everyone.indexOf(a.ent)] !== this.starters[this.everyone.indexOf(a.ent)]) this._embody(a); });
     this.playerVel.set(0, 0, 0);
     this.ai.setHuman(!on);
     this.ai.kickoff(on && Math.random() > 0.5 ? 'away' : 'home');
   }
 
-  say(text) {
-    if (!this.demo) this._setHint(text);
+  /** minor: comentario que cede ante los avisos importantes. Devuelve si se mostró. */
+  say(text, minor = false) {
+    if (this.demo) return false;
+    const now = performance.now();
+    if (minor && now < (this.sayLock || 0)) return false;
+    this.sayLock = now + (minor ? 1100 : 1900);
+    this._setHint(text);
+    return true;
+  }
+
+  teamName(home) { return home ? HOME_NAME : this.rival.name; }
+
+  /** Viste al jugador como la persona que ahora ocupa su puesto. */
+  _embody(a) {
+    if (!this.factory || !this.humans) return;
+    const i = this.everyone.indexOf(a.ent);
+    const index = lookOf(a.team.name === 'home', a.who);
+    this.people = this.people || {};
+    if (a.who > 5 && !this.people[index]) this.people[index] = this.factory.createSub(index, a.ent.root);
+    const model = a.who > 5 ? this.people[index] : this.starters[i];
+    model.pivot.parent = a.ent.root;
+    this.humans[i] = model;
+    if (this.playerLook !== 'robots' && this.referee.ready) this._dress(a.ent, model);
+  }
+
+  /** El rival también refresca a los cansados, con el juego detenido. */
+  _rivalSub() {
+    const { away } = this.ai;
+    if (!this.match || this.match.half !== 2 || !away.subs.length || this.ai.duel) return;
+    const tired = away.agents.filter((a) => a.role !== 'GK' && a.who < 6).sort((a, b) => a.energy - b.energy)[0];
+    if (tired && tired.energy < 0.55) this.ai.substitute(tired, away.subs[0]);
   }
 
   _setHint(text) {
@@ -412,7 +446,7 @@ export class FootballGame {
     }
     if (type === 'header') {
       if (agent.ent.animator) agent.ent.animator.startHeader();
-      if (!this.demo) this.audio.kick(9);
+      if (!this.demo) { this.audio.kick(9); this.comment.tell('cabeza', { j: this.nameOf(agent) }); }
       return;
     }
     if (type === 'chest') {
@@ -421,7 +455,7 @@ export class FootballGame {
     }
     if (type === 'skill') {
       if (agent.ent.animator && agent.ent.animator.startSkill) agent.ent.animator.startSkill(extra.kind, extra.side);
-      if (!this.demo && agent.user && extra.beaten) this.say(extra.beaten > 1 ? '¡QUÉ REGATE!' : '¡LO DEJASTE ATRÁS!');
+      if (!this.demo && agent.user && extra.beaten) { this.comment.tell('regate', { j: this.nameOf(agent) }, true); this.audio.clap(0.6); }
       return;
     }
     if (type === 'cut') {
@@ -429,6 +463,7 @@ export class FootballGame {
       this.cardShot = null;
       this.pointTo = null;
       this.penAim = 0;
+      if (!this.demo) this._rivalSub();
       // Corte de cámara: la jugada se reacomoda detrás de un fundido breve
       this.cameraCut = true;
       if (!this.demo) {
@@ -440,6 +475,19 @@ export class FootballGame {
     if (!this.match || this.demo) return;
     this.match.onEvent(type, agent, extra);
     if (type === 'duel') return;
+    if (type === 'sub') {
+      this.replay.clear();
+      this._embody(agent);
+      const id = home ? 'you' : this.rival.id;
+      this.match.showCard('sub', `${nameOf(id, agent.who)} ENTRA POR ${nameOf(id, extra.left)}`);
+      if (home) this.audio.clap();
+      return;
+    }
+    if (type === 'passCompleted') {
+      if (this.comment.passed(home) && home) this.audio.ole();
+      return;
+    }
+    if (type === 'turnover') { this.comment.run = 0; return; }
     if (type === 'foul') {
       this.cancelCharge();
       this.audio.whistle(1);
@@ -476,13 +524,17 @@ export class FootballGame {
       return;
     }
     if (type === 'save') {
-      this.audio.gasp();
+      if (home) { this.audio.gasp(); this.audio.clap(); } else this.audio.ooh();
       this.stadium.excite(1.4);
-      this.say(home ? '¡ATAJÓ TU PORTERO!' : '¡ATAJÓ EL PORTERO RIVAL!');
+      this.comment.tell(home ? 'ataja' : 'atajaRival', { p: this.nameOf(agent) }, true);
     } else if (type === 'tackle') {
       this.audio.tackle();
-      this.say(home ? '¡BALÓN RECUPERADO!' : 'EL RIVAL RECUPERÓ EL BALÓN');
-    } else if (type === 'shot' && !home) this.say('¡DISPARA EL RIVAL!');
+      if (home) this.audio.clap(0.35);
+      this.comment.tell(home ? 'robo' : 'roboRival', { j: this.nameOf(agent), e: this.teamName(false) });
+    } else if (type === 'shot' && !this.ai.duel) {
+      const far = Math.hypot(agent.pos.x, 50 - Math.abs(agent.pos.z)) > 22;
+      this.comment.tell(!home ? 'tiroRival' : far ? 'lejos' : 'tiro', { j: this.nameOf(agent) }, !home);
+    }
   }
 
   _splitUrl(url) {
@@ -613,24 +665,26 @@ export class FootballGame {
 
   _wear(list) {
     this.replay.clear();
-    this.everyone.forEach((ent, i) => {
-      if (ent.model === list[i]) return;
-      if (ent.model) {
-        ent.model.pivot.setEnabled(false);
-        ent.model.meshes.forEach((m) => this.shadowGenerator.removeShadowCaster(m));
-      }
-      ent.model = list[i];
-      ent.model.pivot.setEnabled(true);
-      // El pelo no aporta a la sombra y ahorra trabajo
-      ent.model.meshes.forEach((m) => { if (!m.name.includes('part_hair')) this.shadowGenerator.addShadowCaster(m); });
-      ent.placeholder.setEnabled(false);
-      ent.usingGlb = true;
-      ent.glbPivot = ent.model.pivot;
-      ent.animator = ent.model.animator;
-    });
+    this.everyone.forEach((ent, i) => this._dress(ent, list[i]));
     this.referee.show(list === this.humans);
     this.modelsReady = true;
     this._paintRival();
+  }
+
+  _dress(ent, model) {
+    if (ent.model === model) return;
+    if (ent.model) {
+      ent.model.pivot.setEnabled(false);
+      ent.model.meshes.forEach((m) => this.shadowGenerator.removeShadowCaster(m));
+    }
+    ent.model = model;
+    ent.model.pivot.setEnabled(true);
+    // El pelo no aporta a la sombra y ahorra trabajo
+    ent.model.meshes.forEach((m) => { if (!m.name.includes('part_hair')) this.shadowGenerator.addShadowCaster(m); });
+    ent.placeholder.setEnabled(false);
+    ent.usingGlb = true;
+    ent.glbPivot = ent.model.pivot;
+    ent.animator = ent.model.animator;
   }
 
   async _loadPlayers() {
@@ -641,6 +695,9 @@ export class FootballGame {
     this.referee.wear(factory.create('referee', REFEREE, this.referee.root));
     this.referee.model.meshes.forEach((m) => { if (!m.name.includes('part_hair')) this.shadowGenerator.addShadowCaster(m); });
     this.humans = list;
+    this.starters = list.slice();
+    // Por si hubo cambios antes de que terminaran de cargar
+    for (const b of this.ai.agents) if (b.who > 5) this._embody(b);
     return list;
   }
 
@@ -716,7 +773,7 @@ export class FootballGame {
 
   /** Apellido del jugador. */
   nameOf(agent) {
-    return nameOf(agent.team.name === 'home' ? 'you' : this.rival.id, agent.idx);
+    return nameOf(agent.team.name === 'home' ? 'you' : this.rival.id, agent.who);
   }
 
   /** PASE: un toque va por abajo; mantenido, por arriba y más lejos. */
@@ -932,7 +989,26 @@ export class FootballGame {
     else this.engine.setHardwareScalingLevel(this.engine.getHardwareScalingLevel() * 1.35);
   }
 
+  /** Nombre y energía de quien controlas, y aviso si alguien no da más. */
+  _updateEnergy() {
+    if (this.demo) return;
+    const u = this.ai.user;
+    this._label('whoName', this.nameOf(u));
+    const pct = Math.round(u.energy * 20) * 5;
+    if (pct !== this.whoPct) {
+      this.whoPct = pct;
+      const bar = document.getElementById('whoBar');
+      bar.style.width = `${pct}%`;
+      bar.className = pct < 35 ? 'low' : pct < 65 ? 'mid' : '';
+    }
+    const { home } = this.ai;
+    if (!home.subs.length || this.match.half !== 2 || this.tiredSaid === this.match.stats) return;
+    const spent = home.agents.find((a) => a.role !== 'GK' && a.energy < 0.35);
+    if (spent && this.say(`${this.nameOf(spent)} ESTÁ CANSADO · CAMBIOS EN PAUSA`, true)) this.tiredSaid = this.match.stats;
+  }
+
   _updateRingsAndLegs() {
+    this._updateEnergy();
     for (const a of this.ai.home.agents) {
       const look = a.user ? (a.sprinting ? 'sprint' : 'user') : this.ai.receiver === a || this.ai.owner === a ? 'lit' : 'off';
       const ent = a.ent;
@@ -1007,12 +1083,13 @@ export class FootballGame {
 
   _goal(byHome) {
     if (this.ai.duel) {
-      if (!this.ai.duel.over) this.stadium.celebrate();
+      if (!this.ai.duel.over) this.stadium.celebrate(byHome);
       this.ai.endDuel(true);
       return;
     }
     this.playerVel.set(0, 0, 0);
-    this.stadium.celebrate();
+    this.stadium.celebrate(byHome);
+    this.audio.net();
     this.ai.ahead = null;
     for (const a of this.ai.agents) if (a.ent.animator && a.ent.animator.newParty) a.ent.animator.newParty();
     this.referee.sign('point', 1.6, { x: 0, z: 0 });
@@ -1171,6 +1248,7 @@ export class FootballGame {
     // Con el balón se corre apenas menos; el precio es que va más suelto y es más fácil perderlo
     let maxSpeed = sprint ? (hasBall ? 10.9 : 11.4) : (hasBall ? 6.7 : 7.0);
     if (this.club) maxSpeed *= 1 + this.club.levels.speed * 0.012;
+    maxSpeed *= this.ai.pace(u);
     if (u.stun > 0) maxSpeed *= 0.25;
     let desired = move.scale(maxSpeed);
     if (u.skillTime > 0) desired = new BABYLON.Vector3(u.skillDir.x, 0, u.skillDir.z).scale(9.6);
@@ -1219,14 +1297,15 @@ export class FootballGame {
         v.z *= -0.6;
         if (ax >= 3.52) v.x += Math.sign(p.x) * (ax - 3.66) * 20;
         this.audio.post();
-        this.audio.gasp();
+        this.audio.ooh();
         this.stadium.excite(1.6);
-        this.say('¡AL PALO!');
+        this.comment.tell('palo', {}, true);
       } else if (inside) {
         this._goal(side < 0);
       } else {
-        if (ax < 7 && p.y < 6 && Math.abs(v.z) > 12 && !this.demo) { this.audio.gasp(); this.stadium.excite(1.1); }
+        if (ax < 7 && p.y < 6 && Math.abs(v.z) > 12 && !this.demo) { this.audio.ooh(); this.stadium.excite(1.1); this.cercaText = true; }
         this.ai.ballOut(false);
+        if (this.cercaText) { this.cercaText = false; this.comment.tell('cerca', {}, true); }
       }
     } else if (Math.abs(p.z) > LINE && ax < 3.8 && p.y < 2.5) {
       // Balón por fuera de la red: no puede entrar por el costado

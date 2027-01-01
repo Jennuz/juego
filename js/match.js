@@ -5,6 +5,7 @@ import { Cup } from './cup.js';
 import { League } from './league.js';
 import { HOME_KITS } from './players.js';
 import { HOME_NAME, TEAMS, teamById } from './teams.js';
+import { Bench } from './bench.js';
 
 const LENGTHS = [2, 4, 6]; // minutos reales de todo el partido
 const GOAL_TIME = 3.4;
@@ -66,6 +67,21 @@ export class Match {
       this._options();
     });
     this._bind('optSettings', () => this._settings());
+    this.voice = load('fm-voice', '0') === '1';
+    this._bind('optVoice', () => {
+      this.voice = !this.voice;
+      save('fm-voice', this.voice ? '1' : '0');
+      this._options();
+      if (this.voice) this.game.comment.speak('Aquí comienza el partido', true);
+    });
+    this.bench = new Bench();
+    this._bind('btnSubs', () => this._changes());
+    $('bench').addEventListener('click', (e) => {
+      const d = e.target.dataset;
+      if (!d || (!d.in && !d.out)) return;
+      this.bench.tap(this.game.ai.home, d);
+      $('bench').innerHTML = this.bench.html(this.game.ai.home);
+    });
     this._bind('btnClub', () => this.openClub());
     this._bind('optKit', () => { this.club.nextKit(); this.openClub(); });
     $('club').addEventListener('click', (e) => {
@@ -143,7 +159,7 @@ export class Match {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (e.code === 'Escape' || e.code === 'KeyP') {
-        if (this.tuning) this._primary();
+        if (this.tuning || this.changing) this._primary();
         else if (this.state === 'paused') this.resume();
         else this.pause();
       } else if (e.code === 'Enter' && this.overlayOpen) {
@@ -164,6 +180,8 @@ export class Match {
     $('optLevel').textContent = `NIVEL: ${DIFFICULTIES[this.level].label}`;
     document.body.dataset.buttons = this.buttons;
     $('optButtons').textContent = `BOTONES: ${BUTTONS[this.buttons]}`;
+    $('optVoice').textContent = `RELATOR CON VOZ: ${!this.voice ? 'NO' : this.sound ? 'SÍ' : 'SÍ (FALTA SONIDO)'}`;
+    this.game.comment.voice = this.voice;
     $('optOffside').textContent = `FUERA DE JUEGO: ${this.offside ? 'SÍ' : 'NO'}`;
     this.game.ai.offsideRule = this.offside;
     $('optLook').textContent = `JUGADORES: ${this.look.toUpperCase()}`;
@@ -207,7 +225,7 @@ export class Match {
   }
 
   _primary() {
-    if (this.tuning) { this._show(...this.shown); return; }
+    if (this.tuning || this.changing) { this._show(...this.shown); return; }
     if (this.state === 'menu') { this.mode = 'friendly'; this.intro(); }
     else if (this.state === 'club') this.toMenu();
     else if (this.state === 'cup') {
@@ -225,6 +243,28 @@ export class Match {
     else if (this.state === 'half') this._secondHalf();
   }
 
+  /** Pantalla de cambios: se hacen efectivos al volver al partido. */
+  _changes() {
+    this._settings();
+    this.tuning = false;
+    this.changing = true;
+    $('overlay').classList.add('changing');
+    $('overlayTitle').textContent = 'CAMBIOS';
+    for (const id of ['optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound', 'optTime', 'optLook', 'optLength']) $(id).hidden = true;
+    $('bench').innerHTML = this.bench.html(this.game.ai.home);
+  }
+
+  _applyChanges() {
+    const { ai } = this.game;
+    for (const [a, who] of this.bench.plan) ai.substitute(a, who);
+    if (this.bench.plan.size) {
+      this.game.cameraCut = true;
+      $('fade').classList.add('on');
+      setTimeout(() => $('fade').classList.remove('on'), 120);
+    }
+    this.bench.clear();
+  }
+
   /** Todo lo que se cambia pocas veces, en su propia pantalla. */
   _settings() {
     this.tuning = true;
@@ -232,8 +272,9 @@ export class Match {
     $('overlayText').textContent = '';
     $('btnPlay').textContent = 'LISTO';
     for (const id of ['overlayStats', 'league', 'bracket', 'club', 'confetti']) $(id).innerHTML = '';
+    $('btnSubs').hidden = true;
     for (const id of ['btnCup', 'btnLeague', 'btnClub', 'btnNewCup', 'btnQuit', 'btnCenter', 'optRival', 'optLevel', 'optSettings', 'optKit']) $(id).hidden = true;
-    for (const id of ['optOffside', 'optCamera', 'optButtons', 'optSound']) $(id).hidden = false;
+    for (const id of ['optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound']) $(id).hidden = false;
     $('optTime').hidden = $('optLook').hidden = this.state !== 'menu';
     $('optLength').hidden = this.state === 'paused' || this.state === 'half';
     $('overlay').classList.remove('cup', 'stats');
@@ -241,9 +282,10 @@ export class Match {
   }
 
   _show(title, text, button, stats) {
-    this.tuning = false;
+    this.tuning = this.changing = false;
+    $('bench').innerHTML = '';
     this.shown = [title, text, button, stats];
-    $('overlay').classList.remove('tuning');
+    $('overlay').classList.remove('tuning', 'changing');
     $('overlayTitle').textContent = title;
     $('overlayText').textContent = text;
     $('btnPlay').textContent = button;
@@ -262,7 +304,11 @@ export class Match {
     $('btnClub').hidden = !menu;
     $('btnClub').classList.toggle('ready', this.club.canBuy);
     $('optKit').hidden = !club;
-    for (const id of ['optTime', 'optLook', 'optLength', 'optCamera', 'optSound', 'optButtons', 'optOffside']) $(id).hidden = true;
+    for (const id of ['optTime', 'optLook', 'optLength', 'optCamera', 'optSound', 'optButtons', 'optOffside', 'optVoice']) $(id).hidden = true;
+    const live = (this.state === 'paused' && this.half !== 4) || this.state === 'half';
+    const left = this.game.ai.home.subs.length - this.bench.plan.size;
+    $('btnSubs').hidden = !live || (!left && !this.bench.plan.size);
+    $('btnSubs').textContent = this.bench.plan.size ? `CAMBIOS: ${this.bench.plan.size} LISTO${this.bench.plan.size > 1 ? 'S' : ''}` : `CAMBIOS (${left})`;
     $('optSettings').hidden = club || this.state === 'over';
     $('overlay').classList.toggle('cup', cup || league);
     $('overlay').classList.toggle('stats', !!stats || club);
@@ -407,8 +453,21 @@ export class Match {
   /** Tarjeta en pantalla unos segundos. */
   showCard(card, name) {
     const el = $('card');
+    // Dos cambios a la vez se anuncian uno detrás del otro
+    const now = performance.now();
+    const wait = card === 'sub' ? (this.cardFree || 0) - now : 0;
+    if (wait > 0) {
+      this.cardFree += 1700;
+      setTimeout(() => { if (this.playing) this._paintCard(el, card, name); }, wait);
+      return;
+    }
+    this.cardFree = now + 1700;
+    this._paintCard(el, card, name);
+  }
+
+  _paintCard(el, card, name) {
     el.className = `show ${card}`;
-    el.lastElementChild.textContent = `${name} · ${CARDS[card]}`;
+    el.lastElementChild.textContent = CARDS[card] ? `${name} · ${CARDS[card]}` : name;
     clearTimeout(this.cardTimer);
     this.cardTimer = setTimeout(() => { el.className = ''; }, 2600);
   }
@@ -453,6 +512,9 @@ export class Match {
     this.time = 0;
     this.game.setScore(0, 0);
     this.game.setDemo(false);
+    this.game.ai.matchTime = this.length * 60;
+    this.bench.clear();
+    this.game.comment.reset();
     this.game.ai.kickoff('home');
     this._hide();
     this._clock();
@@ -475,7 +537,9 @@ export class Match {
     this.state = 'play';
     this.half = 2;
     this.time = 0;
+    for (const a of this.game.ai.agents) a.energy = Math.min(1, a.energy + 0.15); // descanso
     this.game.ai.kickoff('away');
+    this._applyChanges();
     this._hide();
     this.audio.whistle(1);
     this.game.say(`SEGUNDO TIEMPO · SACA ${this.foe.name}`);
@@ -485,6 +549,7 @@ export class Match {
     if (!['play', 'goal', 'replay'].includes(this.state)) return;
     this.game.cancelCharge();
     this.before = this.state;
+    this.game.comment.quiet();
     this.state = 'paused';
     this._show('PAUSA', this._scoreLine(), 'SEGUIR', false);
   }
@@ -492,6 +557,7 @@ export class Match {
   resume() {
     if (this.state !== 'paused') return;
     this.state = this.before;
+    this._applyChanges();
     this._hide();
   }
 
@@ -501,7 +567,7 @@ export class Match {
     if (this.state !== 'menu') {
       const min = this._minute();
       const id = byHome ? 'you' : this.foe.id;
-      if (scorer) this.scorers.push(`${id}:${scorer.idx}`);
+      if (scorer) this.scorers.push(`${id}:${scorer.who}`);
       this.game.say(scorer ? `GOL DE ${this.game.nameOf(scorer)} · ${min}'` : `GOL EN CONTRA · ${min}'`);
     }
     this.goalTimer = GOAL_TIME;
@@ -509,6 +575,8 @@ export class Match {
     this.state = 'goal';
     this.game.setScore(this.game.scoreHome + (byHome ? 1 : 0), this.game.scoreAway + (byHome ? 0 : 1));
     this.audio.goal(byHome);
+    const now = [this.game.scoreHome, this.game.scoreAway];
+    this.game.comment.goal(byHome, scorer, scorer ? this.scorers.filter((s) => s === this.scorers[this.scorers.length - 1]).length : 0, [now[0] - (byHome ? 1 : 0), now[1] - (byHome ? 0 : 1)], now);
     const banner = $('banner');
     banner.textContent = byHome ? '¡GOOOL!' : `GOL DE ${this.foe.name}`;
     banner.className = byHome ? 'show' : 'show rival';
@@ -693,6 +761,7 @@ export class Match {
       this._clock();
       // No corta una jugada con el balón en vuelo hacia el arco
       const halfLen = this.length * 30;
+      if (this.half === 2 && this.time > halfLen * 0.85 && !ai.out && !ai.restart) this.game.comment.ending(this.game.scoreHome, this.game.scoreAway);
       const shooting = !ai.owner && Math.hypot(this.game.ballVel.x, this.game.ballVel.z) > 15;
       const penalty = (ai.out || ai.restart || {}).type === 'penalty'; // un penal siempre se alcanza a tirar
       if (!penalty && this.time >= halfLen && (!shooting || this.time > halfLen + 4)) {
