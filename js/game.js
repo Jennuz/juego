@@ -9,6 +9,13 @@ export const MODEL_URLS = {
   away: new URL('../assets/team-away.glb', import.meta.url).href
 };
 
+// Altura, distancia detrás de la jugada y cuánto mira hacia adelante
+const CAMERA_VIEWS = {
+  cerca: { height: 10.8, back: 18.5, ahead: 7, maxZ: 65.5 },
+  media: { height: 15, back: 24, ahead: 8, maxZ: 71 },
+  lejos: { height: 17.8, back: 30, ahead: 9, maxZ: 73.5 }
+};
+
 export class FootballGame {
   constructor(canvas, controls) {
     this.canvas = canvas;
@@ -746,8 +753,9 @@ export class FootballGame {
       const p = this.player.position;
       const fx = BABYLON.Scalar.Lerp(p.x, ball.x, 0.45);
       const fz = BABYLON.Scalar.Lerp(p.z, ball.z, 0.45);
-      pos = new BABYLON.Vector3(fx * 0.85, 10.8, Math.min(fz + 18.5, 65.5));
-      look = new BABYLON.Vector3(fx, 1.1, fz - 7);
+      const view = CAMERA_VIEWS[this.match.camera];
+      pos = new BABYLON.Vector3(fx * 0.85, view.height, Math.min(fz + view.back, view.maxZ));
+      look = new BABYLON.Vector3(fx, 1.1, fz - view.ahead);
     }
     const k = Math.min(1, dt * rate);
     this.camera.position = BABYLON.Vector3.Lerp(this.camera.position, pos, k);

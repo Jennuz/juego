@@ -3,6 +3,9 @@ export class TouchControls {
     this.move = { x: 0, y: 0 };
     this.aim = { x: 0, y: 0, active: false };
     this.sprinting = false;
+    this.sprintHold = false; // botón apretado
+    this.sprintLock = false; // fijado con un toque
+    this.sprintKey = false; // tecla Shift
 
     this.onPass = null;
     this.onShoot = null;
@@ -10,6 +13,11 @@ export class TouchControls {
     this._initJoystick('padMove', 'stickMove', 42, (vec) => {
       this.move.x = vec.x;
       this.move.y = vec.y;
+      // Al soltar el joystick se acaba el sprint fijado
+      clearTimeout(this.lockTimer);
+      if (!vec.x && !vec.y && this.sprintLock) {
+        this.lockTimer = setTimeout(() => { this.sprintLock = false; this._syncSprint(); }, 350);
+      }
     });
 
     this._initJoystick('padAim', 'stickAim', 38, (vec, active) => {
@@ -20,6 +28,7 @@ export class TouchControls {
 
     this._initButtons();
     this._initKeyboard();
+    this._blockZoom();
   }
 
   _initJoystick(padId, stickId, maxRadius, callback) {
@@ -109,7 +118,7 @@ export class TouchControls {
         e.preventDefault();
         held.add(e.code);
         apply();
-      } else if (e.code.startsWith('Shift')) this.sprinting = true;
+      } else if (e.code.startsWith('Shift')) { this.sprintKey = true; this._syncSprint(); }
       else if (e.repeat) return;
       else if (e.code === 'KeyJ' || e.code === 'KeyZ') this.onPass && this.onPass();
       else if (e.code === 'KeyK' || e.code === 'KeyX' || e.code === 'Space') {
@@ -119,11 +128,10 @@ export class TouchControls {
     });
     window.addEventListener('keyup', (e) => {
       if (held.delete(e.code)) apply();
-      else if (e.code.startsWith('Shift')) this.sprinting = false;
+      else if (e.code.startsWith('Shift')) { this.sprintKey = false; this._syncSprint(); }
     });
     window.addEventListener('blur', () => {
       if (held.size) { held.clear(); apply(); }
-      this.sprinting = false;
     });
   }
 
@@ -147,19 +155,71 @@ export class TouchControls {
     bindTap(btnPass, () => this.onPass && this.onPass());
     bindTap(btnShoot, () => this.onShoot && this.onShoot());
 
-    if (btnSprint) {
-      btnSprint.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        this.sprinting = true;
-        btnSprint.classList.add('active');
-      });
+    if (btnSprint) this._initSprint(btnSprint);
+  }
 
-      ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
-        btnSprint.addEventListener(ev, () => {
-          this.sprinting = false;
-          btnSprint.classList.remove('active');
-        });
-      });
+  /**
+   * Mantener: corre mientras aprietas, aunque el dedo se deslice fuera del botón.
+   * Toque corto: queda fijo hasta tocar de nuevo o soltar el joystick.
+   */
+  _initSprint(btn) {
+    const TAP = 260;
+    let pointer = null;
+    let since = 0;
+    let wasLocked = false;
+
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (pointer !== null) return;
+      pointer = e.pointerId;
+      since = performance.now();
+      wasLocked = this.sprintLock;
+      this.sprintLock = false;
+      this.sprintHold = true;
+      try { btn.setPointerCapture(pointer); } catch { /* el puntero ya no existe */ }
+      this._syncSprint();
+    });
+    const release = (e) => {
+      if (e.pointerId !== pointer) return;
+      pointer = null;
+      this.sprintHold = false;
+      const tap = e.type === 'pointerup' && performance.now() - since < TAP;
+      this.sprintLock = tap && !wasLocked;
+      this._syncSprint();
+    };
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('lostpointercapture', release);
+    this._dropSprint = () => {
+      pointer = null;
+      this.sprintHold = this.sprintLock = this.sprintKey = false;
+      this._syncSprint();
+    };
+    window.addEventListener('blur', this._dropSprint);
+    document.addEventListener('visibilitychange', this._dropSprint);
+  }
+
+  _syncSprint() {
+    this.sprinting = this.sprintHold || this.sprintLock || this.sprintKey;
+    const btn = document.getElementById('btnSprint');
+    if (!btn) return;
+    btn.classList.toggle('active', this.sprinting);
+    btn.classList.toggle('locked', this.sprintLock);
+  }
+
+  /** El navegador no debe hacer zoom ni desplazar la página mientras se juega. */
+  _blockZoom() {
+    const stop = (e) => { if (e.cancelable) e.preventDefault(); };
+    const opts = { passive: false };
+    for (const ev of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) {
+      document.addEventListener(ev, stop, opts);
+    }
+    document.addEventListener('touchmove', (e) => {
+      if (e.touches.length > 1 || !e.target.closest('#overlay')) stop(e);
+    }, opts);
+    // Los controles usan eventos de puntero: anular el toque evita el zoom por doble toque
+    for (const el of [document.getElementById('renderCanvas'), document.querySelector('.bottom')]) {
+      if (el) el.addEventListener('touchstart', stop, opts);
     }
   }
 }
