@@ -1,5 +1,9 @@
 export class TouchControls {
   constructor() {
+    this.holds = []; // controles que se pueden mantener apretados
+    this._watchFingers();
+    this.onLost = null; // se perdieron los dedos (cambio de aplicación, pausa)
+
     this.move = { x: 0, y: 0 };
     this.aim = { x: 0, y: 0, active: false };
     this.sprinting = false;
@@ -39,10 +43,67 @@ export class TouchControls {
     this._blockZoom();
   }
 
+  /**
+   * Sigue un dedo (o el mouse) desde que aprieta "el" hasta que lo suelta.
+   * Se escucha en toda la ventana: en un gol los controles se ocultan y el teléfono ya no le avisa al control.
+   * end recibe el evento, o null si el dedo desapareció sin avisar.
+   */
+  _track(el, { down, move, end }) {
+    const hold = { el, pointer: null, since: 0, touch: false };
+    hold.drop = (e = null) => {
+      if (hold.pointer === null) return;
+      hold.pointer = null;
+      end(e);
+    };
+    this.holds.push(hold);
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      // Un segundo dedo en el mismo control no cuenta, salvo que el primero ya no exista
+      if (hold.pointer !== null) { if (performance.now() - hold.since < 120 || this._alive(hold)) return; hold.drop(); }
+      hold.pointer = e.pointerId;
+      hold.since = performance.now();
+      hold.touch = e.pointerType === 'touch';
+      try { el.setPointerCapture(e.pointerId); } catch { /* el puntero ya no existe */ }
+      down(e);
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== hold.pointer) return;
+      if (e.pointerType === 'mouse' && !e.buttons) { hold.drop(); return; } // se soltó fuera de la ventana
+      if (move) { e.preventDefault(); move(e); }
+    }, true);
+    for (const ev of ['pointerup', 'pointercancel']) {
+      window.addEventListener(ev, (e) => { if (e.pointerId === hold.pointer) hold.drop(e); }, true);
+    }
+  }
+
+  /** ¿Sigue en la pantalla el dedo que apretó este control? */
+  _alive(hold) {
+    return !!this.touches && Array.from(this.touches).some((t) => hold.el.contains(t.target));
+  }
+
+  /** Cada toque trae la lista de dedos reales: se suelta todo control que ya no tenga el suyo. */
+  _watchFingers() {
+    const check = (e) => {
+      this.touches = e.touches;
+      const now = performance.now();
+      for (const h of this.holds) if (h.pointer !== null && h.touch && now - h.since > 120 && !this._alive(h)) h.drop();
+    };
+    for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) window.addEventListener(ev, check, { capture: true, passive: true });
+    window.addEventListener('blur', () => this.releaseAll());
+    window.addEventListener('pagehide', () => this.releaseAll());
+    document.addEventListener('visibilitychange', () => this.releaseAll());
+  }
+
+  /** Suelta todo, sin patear ni pasar. */
+  releaseAll() {
+    if (this.onLost) this.onLost();
+    for (const h of this.holds) h.drop();
+    if (this._dropSprint) this._dropSprint();
+  }
+
   _initJoystick(padId, stickId, maxRadius, callback) {
     const pad = document.getElementById(padId);
     const stick = document.getElementById(stickId);
-    let activePointerId = null;
 
     const updateStick = (e, phase) => {
       const rect = pad.getBoundingClientRect();
@@ -75,32 +136,14 @@ export class TouchControls {
     };
 
     const resetStick = (phase) => {
-      activePointerId = null;
       stick.style.transform = 'translate(-50%, -50%)';
       callback({ x: 0, y: 0 }, false, phase);
     };
 
-    pad.addEventListener('pointerdown', (e) => {
-      if (activePointerId !== null) return;
-      e.preventDefault();
-      activePointerId = e.pointerId;
-      pad.setPointerCapture(activePointerId);
-      updateStick(e, 'down');
-    });
-
-    pad.addEventListener('pointermove', (e) => {
-      if (e.pointerId === activePointerId) {
-        e.preventDefault();
-        updateStick(e);
-      }
-    });
-
-    pad.addEventListener('pointerup', (e) => {
-      if (e.pointerId === activePointerId) resetStick('up');
-    });
-
-    pad.addEventListener('pointercancel', (e) => {
-      if (e.pointerId === activePointerId) resetStick();
+    this._track(pad, {
+      down: (e) => updateStick(e, 'down'),
+      move: (e) => updateStick(e),
+      end: (e) => resetStick(e && e.type === 'pointerup' ? 'up' : undefined)
     });
   }
 
@@ -159,23 +202,10 @@ export class TouchControls {
 
   /** Botón que distingue apretar y soltar: TIRO carga potencia, PASE mantenido va por arriba. */
   _initHold(btn, down, up) {
-    let pointer = null;
-    btn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      if (pointer !== null) return;
-      pointer = e.pointerId;
-      try { btn.setPointerCapture(pointer); } catch { /* el puntero ya no existe */ }
-      btn.classList.add('active');
-      down();
+    this._track(btn, {
+      down: () => { btn.classList.add('active'); down(); },
+      end: () => { btn.classList.remove('active'); up(); }
     });
-    const release = (e) => {
-      if (e.pointerId !== pointer) return;
-      pointer = null;
-      btn.classList.remove('active');
-      up();
-    };
-    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(ev, release);
-    window.addEventListener('blur', () => { pointer = null; btn.classList.remove('active'); });
   }
 
   /**
@@ -184,39 +214,27 @@ export class TouchControls {
    */
   _initSprint(btn) {
     const TAP = 260;
-    let pointer = null;
     let since = 0;
     let wasLocked = false;
-
-    btn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      if (pointer !== null) return;
-      pointer = e.pointerId;
-      since = performance.now();
-      wasLocked = this.sprintLock;
-      this.sprintLock = false;
-      this.sprintHold = true;
-      try { btn.setPointerCapture(pointer); } catch { /* el puntero ya no existe */ }
-      this._syncSprint();
+    this._track(btn, {
+      down: () => {
+        since = performance.now();
+        wasLocked = this.sprintLock;
+        this.sprintLock = false;
+        this.sprintHold = true;
+        this._syncSprint();
+      },
+      end: (e) => {
+        this.sprintHold = false;
+        const tap = !!e && e.type === 'pointerup' && performance.now() - since < TAP;
+        this.sprintLock = tap && !wasLocked;
+        this._syncSprint();
+      }
     });
-    const release = (e) => {
-      if (e.pointerId !== pointer) return;
-      pointer = null;
-      this.sprintHold = false;
-      const tap = e.type === 'pointerup' && performance.now() - since < TAP;
-      this.sprintLock = tap && !wasLocked;
-      this._syncSprint();
-    };
-    btn.addEventListener('pointerup', release);
-    btn.addEventListener('pointercancel', release);
-    btn.addEventListener('lostpointercapture', release);
     this._dropSprint = () => {
-      pointer = null;
       this.sprintHold = this.sprintLock = this.sprintKey = false;
       this._syncSprint();
     };
-    window.addEventListener('blur', this._dropSprint);
-    document.addEventListener('visibilitychange', this._dropSprint);
   }
 
   _syncSprint() {

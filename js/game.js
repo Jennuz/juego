@@ -83,6 +83,7 @@ export class FootballGame {
     this.comment = new Commentary(this);
     this.match = new Match(this, this.audio);
 
+    this.controls.onLost = () => { this.cancelCharge(); this.passHold = null; };
     this.controls.onPass = () => this.passDown();
     this.controls.onPassEnd = () => this.passUp();
     this.passHold = null;
