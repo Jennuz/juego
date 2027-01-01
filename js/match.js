@@ -3,6 +3,7 @@ import { DIFFICULTIES } from './ai.js';
 
 const LENGTHS = [2, 4, 6]; // minutos reales de todo el partido
 const GOAL_TIME = 3.4;
+const CAMERAS = { cerca: 'CERCA', media: 'AMPLIA', lejos: 'MUY AMPLIA' };
 
 const load = (key, fallback) => {
   try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
@@ -23,6 +24,8 @@ export class Match {
     this.length = Number(load('fm-length', 4));
     if (!LENGTHS.includes(this.length)) this.length = 4;
     this.sound = load('fm-sound', '0') === '1';
+    this.camera = load('fm-camera', 'media');
+    if (!CAMERAS[this.camera]) this.camera = 'media';
 
     this._bind('btnPlay', () => this._primary());
     this._bind('btnQuit', () => this.toMenu());
@@ -37,6 +40,12 @@ export class Match {
     this._bind('optLength', () => {
       this.length = LENGTHS[(LENGTHS.indexOf(this.length) + 1) % LENGTHS.length];
       save('fm-length', this.length);
+      this._options();
+    });
+    this._bind('optCamera', () => {
+      const keys = Object.keys(CAMERAS);
+      this.camera = keys[(keys.indexOf(this.camera) + 1) % keys.length];
+      save('fm-camera', this.camera);
       this._options();
     });
     this._bind('optSound', () => {
@@ -69,6 +78,7 @@ export class Match {
   _options() {
     $('optLevel').textContent = `RIVAL: ${DIFFICULTIES[this.level].label}`;
     $('optLength').textContent = `DURACIÓN: ${this.length} MIN`;
+    $('optCamera').textContent = `CÁMARA: ${CAMERAS[this.camera]}`;
     $('optSound').textContent = `SONIDO: ${this.sound ? 'SÍ' : 'NO'}`;
     this.game.ai.setDifficulty(this.state === 'menu' ? 'normal' : this.level);
     this.audio.setEnabled(this.sound && this.state !== 'paused');
