@@ -26,6 +26,8 @@ const INTRO_TIME = 6;
 const STRENGTH = { facil: 0, normal: 1, dificil: 2 };
 const CAMERAS = { cerca: 'CERCA', media: 'AMPLIA', lejos: 'MUY AMPLIA' };
 
+const VERSIONS = { telefono: 'TELÉFONO', pc: 'PC' };
+
 const load = (key, fallback) => {
   try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
 };
@@ -95,14 +97,12 @@ export class Match {
       this.game.setLook(this.look);
       this._options();
     });
-    this.cool = load('fm-cool', '0') === '1';
-    this.game.setCool(this.cool);
-    this._bind('optCool', () => {
-      this.cool = !this.cool;
-      save('fm-cool', this.cool ? '1' : '0');
-      this.game.setCool(this.cool);
-      this._options();
-    });
+    // Teléfono o PC: se pregunta la primera vez y queda guardado en este aparato
+    this.version = load('fm-version', '');
+    this.choosing = !VERSIONS[this.version];
+    if (this.choosing) this._chooseVersion();
+    this.game.setVersion(this.version !== 'pc');
+    this._bind('optVersion', () => this._setVersion(this.version === 'pc' ? 'telefono' : 'pc'));
     this.buttons = load('fm-buttons', 'suaves');
     if (!BUTTONS[this.buttons]) this.buttons = 'suaves';
     this._bind('optButtons', () => {
@@ -165,7 +165,7 @@ export class Match {
       if (document.hidden) this.pause();
     });
     window.addEventListener('keydown', (e) => {
-      if (e.repeat) return;
+      if (e.repeat || this.choosing) return;
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (this.tuning || this.changing) this._primary();
         else if (this.state === 'paused') this.resume();
@@ -178,6 +178,29 @@ export class Match {
     this.toMenu();
   }
 
+  /** Primera pantalla: marca como recomendada la que corresponde a este aparato. */
+  _chooseVersion() {
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    $('choose').hidden = false;
+    for (const [id, key] of [['pickPhone', 'telefono'], ['pickPc', 'pc']]) {
+      const best = touch === (key === 'telefono');
+      $(id).classList.toggle('best', best);
+      if (best) $(id).focus();
+      this._bind(id, () => {
+        $('choose').hidden = true;
+        this.choosing = false;
+        this._setVersion(key);
+      });
+    }
+  }
+
+  _setVersion(key) {
+    this.version = key;
+    save('fm-version', key);
+    this.game.setVersion(key !== 'pc');
+    this._options();
+  }
+
   _bind(id, fn) {
     const el = $(id);
     if (!el) return;
@@ -188,7 +211,7 @@ export class Match {
     $('optLevel').textContent = `NIVEL: ${DIFFICULTIES[this.level].label}`;
     document.body.dataset.buttons = this.buttons;
     $('optButtons').textContent = `BOTONES: ${BUTTONS[this.buttons]}`;
-    $('optCool').textContent = `MODO FRESCO: ${this.cool ? 'SÍ' : 'NO'}`;
+    $('optVersion').textContent = `VERSIÓN: ${VERSIONS[this.version] || ''}`;
     $('optVoice').textContent = `RELATOR CON VOZ: ${!this.voice ? 'NO' : this.sound ? 'SÍ' : 'SÍ (FALTA SONIDO)'}`;
     this.game.comment.voice = this.voice;
     $('optOffside').textContent = `FUERA DE JUEGO: ${this.offside ? 'SÍ' : 'NO'}`;
@@ -259,7 +282,7 @@ export class Match {
     this.changing = true;
     $('overlay').classList.add('changing');
     $('overlayTitle').textContent = 'CAMBIOS';
-    for (const id of ['optCool', 'optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound', 'optTime', 'optLook', 'optLength']) $(id).hidden = true;
+    for (const id of ['optVersion', 'optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound', 'optTime', 'optLook', 'optLength']) $(id).hidden = true;
     $('bench').innerHTML = this.bench.html(this.game.ai.home);
   }
 
@@ -283,7 +306,7 @@ export class Match {
     for (const id of ['overlayStats', 'league', 'bracket', 'club', 'confetti']) $(id).innerHTML = '';
     $('btnSubs').hidden = true;
     for (const id of ['btnCup', 'btnLeague', 'btnClub', 'btnNewCup', 'btnQuit', 'btnCenter', 'optRival', 'optLevel', 'optSettings', 'optKit']) $(id).hidden = true;
-    for (const id of ['optCool', 'optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound']) $(id).hidden = false;
+    for (const id of ['optVersion', 'optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound']) $(id).hidden = false;
     $('optTime').hidden = $('optLook').hidden = this.state !== 'menu';
     $('optLength').hidden = this.state === 'paused' || this.state === 'half';
     $('overlay').classList.remove('cup', 'stats');
@@ -313,7 +336,7 @@ export class Match {
     $('btnClub').hidden = !menu;
     $('btnClub').classList.toggle('ready', this.club.canBuy);
     $('optKit').hidden = !club;
-    for (const id of ['optTime', 'optLook', 'optLength', 'optCamera', 'optSound', 'optButtons', 'optOffside', 'optVoice', 'optCool']) $(id).hidden = true;
+    for (const id of ['optTime', 'optLook', 'optLength', 'optCamera', 'optSound', 'optButtons', 'optOffside', 'optVoice', 'optVersion']) $(id).hidden = true;
     const live = (this.state === 'paused' && this.half !== 4) || this.state === 'half';
     const left = this.game.ai.home.subs.length - this.bench.plan.size;
     $('btnSubs').hidden = !live || (!left && !this.bench.plan.size);

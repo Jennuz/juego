@@ -71,6 +71,7 @@ export class FootballGame {
     this._setupAI();
     this.referee = new Referee(this);
     this._buildOffsideLine();
+    this._buildSpots();
     this.audio = new GameAudio();
     this.replay = new Replay(this);
     this.comment = new Commentary(this);
@@ -984,7 +985,7 @@ export class FootballGame {
   _targetFps(now) {
     const { state } = this.match;
     if (state !== this.fpsState) { this.fpsState = state; this.fpsSince = now; }
-    const full = this.cool || this.slow ? 30 : 60;
+    const full = this.light || this.slow ? 30 : 60;
     const fps = state === 'play' || state === 'goal' ? full
       : state === 'menu' || state === 'intro' || state === 'replay' ? 30
         : now - this.fpsSince < 1500 ? 30 : 4; // pausa y pantallas quietas
@@ -994,21 +995,65 @@ export class FootballGame {
       this.shadowRate = rate;
       this.shadowGenerator.getShadowMap().refreshRate = rate;
     }
-    return fps;
+    return this.match.choosing ? 4 : fps;
   }
 
-  /** Modo fresco: 30 cuadros y menos resolución, para días de calor o poca batería. */
-  setCool(on) {
-    this.cool = on;
+  /** Versión del juego. light (teléfono): 30 cuadros, sin sombras calculadas y estadio quieto. */
+  setVersion(light) {
+    this.light = light;
     this.slow = false;
     this.perf = null;
     this._setResolution();
+    this.scene.shadowsEnabled = !light;
+    this.stadium.setLight(light);
+    this.spots.setEnabled(light);
+  }
+
+  /** Mancha suave bajo cada jugador y el balón: sin sombras parecerían flotar. Se dibujan todas juntas. */
+  _buildSpots() {
+    const tex = new BABYLON.DynamicTexture('spotTex', 64, this.scene, true);
+    const ctx = tex.getContext();
+    const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 31);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    tex.hasAlpha = true;
+    tex.update();
+    const mat = new BABYLON.StandardMaterial('spotMat', this.scene);
+    mat.opacityTexture = tex;
+    mat.diffuseColor = mat.specularColor = mat.emissiveColor = BABYLON.Color3.Black();
+    mat.disableLighting = true;
+    mat.alpha = 0.55;
+    this.spots = BABYLON.MeshBuilder.CreateGround('spots', { width: 1, height: 1 }, this.scene);
+    this.spots.material = mat;
+    this.spots.isPickable = false;
+    this.spots.alwaysSelectAsActiveMesh = true;
+    const data = new Float32Array((this.everyone.length + 2) * 16);
+    this.spots.thinInstanceSetBuffer('matrix', data, 16, false);
+    const put = (i, x, z, size) => {
+      const k = i * 16;
+      data[k] = data[k + 5] = data[k + 10] = size;
+      data[k + 12] = x;
+      data[k + 13] = 0.045;
+      data[k + 14] = z;
+      data[k + 15] = 1;
+    };
+    this.scene.onBeforeRenderObservable.add(() => {
+      if (!this.light) return;
+      const all = [...this.everyone, this.referee];
+      all.forEach((e, i) => put(i, e.root.position.x, e.root.position.z, e.root.isEnabled() ? 1.7 : 0));
+      // La del balón se achica con la altura: ayuda a calcular dónde cae
+      const p = this.ball.position;
+      put(all.length, p.x, p.z, Math.max(0.45, 1 - p.y * 0.07));
+      this.spots.thinInstanceBufferUpdated('matrix');
+    });
   }
 
   _setResolution() {
     const dpr = window.devicePixelRatio || 1;
-    // Un iPhone (3x) dibuja a 1,5 veces el tamaño de la página; en modo fresco, a 1,25
-    const level = (dpr > 2 ? 2 / dpr : 1) * (this.cool ? 1.2 : 1) * (this.blurry || 1);
+    // Un iPhone (3x) dibuja a 1,5 veces el tamaño de la página; en la versión liviana, a 1,25
+    const level = (dpr > 2 ? 2 / dpr : 1) * (this.light ? 1.2 : 1) * (this.blurry || 1);
     if (Math.abs(level - this.engine.getHardwareScalingLevel()) > 1e-3) this.engine.setHardwareScalingLevel(level);
   }
 
@@ -1024,7 +1069,7 @@ export class FootballGame {
     const fps = (p.frames * 1000) / (now - p.from);
     p.from = now;
     p.frames = 0;
-    if (!this.cool && !this.slow) { if (fps < 46) this.slow = true; return; }
+    if (!this.light && !this.slow) { if (fps < 46) this.slow = true; return; }
     if (fps >= 25 || this.blurry) return;
     if (!this.stadium.lowDetail) this.stadium.reduceDetail();
     else { this.blurry = 1.35; this._setResolution(); }
