@@ -544,12 +544,13 @@ export class FootballGame {
 
   _updateRingsAndLegs() {
     for (const a of this.ai.home.agents) {
-      const look = a.user ? 'user' : this.ai.receiver === a || this.ai.owner === a ? 'lit' : 'off';
+      const look = a.user ? (a.sprinting ? 'sprint' : 'user') : this.ai.receiver === a || this.ai.owner === a ? 'lit' : 'off';
       const ent = a.ent;
       if (ent.ringLook === look) continue;
       ent.ringLook = look;
       const [r, g, b, alpha, size] = {
         user: [0.78, 1.0, 0.27, 0.85, 1],
+        sprint: [0.3, 0.85, 1.0, 0.95, 1.2],
         lit: [0.22, 0.74, 0.97, 0.85, 0.8],
         off: [0.1, 0.14, 0.12, 0.25, 0.7]
       }[look];
@@ -674,8 +675,11 @@ export class FootballGame {
     const u = this.ai.user;
     const move = this._cameraRelativeDir(this.controls.move.x, this.controls.move.y);
     const hasBall = this.ai.owner === u;
-    // Con el balón se corre algo menos, para que los rivales puedan alcanzarte
-    let maxSpeed = this.controls.sprinting ? (hasBall ? 9.2 : 10.4) : 7.0;
+    // Sprint: siempre a fondo, aunque el joystick esté a medio recorrido
+    const sprint = this.controls.sprinting && move.length() > 0.2;
+    if (sprint) move.normalize();
+    // Con el balón se corre apenas menos; el precio es que va más suelto y es más fácil perderlo
+    let maxSpeed = sprint ? (hasBall ? 10.9 : 11.4) : (hasBall ? 6.7 : 7.0);
     if (u.stun > 0) maxSpeed *= 0.25;
     let desired = move.scale(maxSpeed);
     if (u.sliding > 0) {
@@ -695,7 +699,7 @@ export class FootballGame {
     }
     u.vel.x = this.playerVel.x;
     u.vel.z = this.playerVel.z;
-    u.sprinting = this.controls.sprinting && speed > 7;
+    u.sprinting = sprint && speed > 7.2;
   }
 
   /** Gol, palos y red. */
@@ -757,6 +761,9 @@ export class FootballGame {
       pos = new BABYLON.Vector3(fx * 0.85, view.height, Math.min(fz + view.back, view.maxZ));
       look = new BABYLON.Vector3(fx, 1.1, fz - view.ahead);
     }
+    // Al esprintar se abre un poco el plano, para sentir la velocidad
+    const fov = !this.demo && !star && this.ai.user.sprinting ? 0.82 : 0.75;
+    this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 5);
     const k = Math.min(1, dt * rate);
     this.camera.position = BABYLON.Vector3.Lerp(this.camera.position, pos, k);
     this.look = this.look ? BABYLON.Vector3.Lerp(this.look, look, Math.min(1, k * 1.6)) : look;

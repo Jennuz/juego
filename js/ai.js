@@ -294,7 +294,7 @@ export class MatchAI {
 
   _tackle(a, victim) {
     let chance = a.sliding > 0 ? 0.72 : a.user ? 0.5 : a.team.skill.tackle;
-    if (victim.user && victim.sprinting) chance += 0.1; // el balón va más suelto
+    if (victim.user && victim.sprinting) chance += 0.16; // el balón va más suelto
     if (victim.carryTime < 0.35) chance *= 0.4;
     a.tackleCd = a.user ? 0.55 : 0.95;
     if (Math.random() < chance) {
@@ -338,7 +338,7 @@ export class MatchAI {
       this.ballVel.x = this.ballVel.y = this.ballVel.z = 0;
       return;
     }
-    const lead = o.sprinting ? 1.15 : 0.9;
+    const lead = o.sprinting ? 1.3 : 0.9;
     const k = Math.min(1, dt * 14);
     const tx = (o.pos.x + fx * lead - this.ball.x) * 10 + o.vel.x;
     const tz = (o.pos.z + fz * lead - this.ball.z) * 10 + o.vel.z;

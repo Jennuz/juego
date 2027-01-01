@@ -35,7 +35,7 @@ export class RobotAnimator {
   update(dt, state) {
     if (!this.ready) return;
     const ease = (v, target, rate) => v + (target - v) * Math.min(1, dt * rate);
-    this.run = ease(this.run, clamp(state.speed / 7.5, 0, 1.25), 9);
+    this.run = ease(this.run, clamp(state.speed / 7.5, 0, 1.5), 9);
     this.slide = ease(this.slide, state.sliding ? 1 : 0, state.sliding ? 18 : 7);
     this.dive = ease(this.dive, state.diveSide || 0, state.diveSide ? 12 : 5);
     this.happy = ease(this.happy, state.celebrating ? 1 : 0, 8);
