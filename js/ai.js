@@ -9,7 +9,7 @@ const CONTROL_DIST = 1.3;
 
 export const DIFFICULTIES = {
   facil: { label: 'FÁCIL', speed: 0.86, react: 0.5, error: 0.13, tackle: 0.24, keeper: 3.4, reach: 1.1 },
-  normal: { label: 'NORMAL', speed: 0.95, react: 0.32, error: 0.075, tackle: 0.38, keeper: 4.4, reach: 1.2 },
+  normal: { label: 'NORMAL', speed: 0.98, react: 0.28, error: 0.065, tackle: 0.42, keeper: 4.9, reach: 1.2 },
   dificil: { label: 'DIFÍCIL', speed: 1.04, react: 0.18, error: 0.035, tackle: 0.52, keeper: 5.0, reach: 1.25 }
 };
 
@@ -293,7 +293,7 @@ export class MatchAI {
   }
 
   _tackle(a, victim) {
-    let chance = a.sliding > 0 ? 0.88 : a.user ? 0.5 : a.team.skill.tackle;
+    let chance = a.sliding > 0 ? 0.72 : a.user ? 0.5 : a.team.skill.tackle;
     if (victim.user && victim.sprinting) chance += 0.1; // el balón va más suelto
     if (victim.carryTime < 0.35) chance *= 0.4;
     a.tackleCd = a.user ? 0.55 : 0.95;
