@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Football Match">
   <link rel="manifest" href="manifest.json">
-  <title>Football Match — Prototype 0.14</title>
+  <title>Football Match — Prototype 0.15</title>
   <link rel="stylesheet" href="css/main.css">
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
@@ -27,6 +27,7 @@
   <div class="topbar">
     <div class="brand-wrap">
       <button class="mini-btn" id="btnPause" type="button">❚❚ PAUSA</button>
+      <div id="who"><b id="whoName"></b><span><i id="whoBar"></i></span></div>
     </div>
 
     <div class="status">
@@ -80,6 +81,7 @@
       <div id="bracket"></div>
       <div id="club"></div>
       <div id="league"></div>
+      <div id="bench"></div>
       <div class="main-actions">
         <button class="play" id="btnPlay" type="button">AMISTOSO</button>
         <button class="play alt" id="btnCup" type="button">TORNEO</button>
@@ -91,18 +93,20 @@
         <button class="mini-btn" id="optTime" type="button"></button>
         <button class="mini-btn" id="optKit" type="button" hidden></button>
         <button class="mini-btn" id="optLevel" type="button"></button>
+        <button class="mini-btn" id="btnSubs" type="button" hidden></button>
         <button class="mini-btn" id="optSettings" type="button">⚙ AJUSTES</button>
         <button class="mini-btn" id="optLength" type="button"></button>
         <button class="mini-btn" id="optCamera" type="button"></button>
         <button class="mini-btn" id="optButtons" type="button"></button>
         <button class="mini-btn" id="optSound" type="button"></button>
+        <button class="mini-btn" id="optVoice" type="button"></button>
         <button class="mini-btn" id="optOffside" type="button"></button>
         <button class="mini-btn" id="optLook" type="button"></button>
         <button class="mini-btn" id="btnCenter" type="button" hidden>BALÓN AL CENTRO</button>
         <button class="mini-btn" id="btnNewCup" type="button" hidden>EMPEZAR DE NUEVO</button>
         <button class="mini-btn" id="btnQuit" type="button" hidden>SALIR AL MENÚ</button>
       </div>
-      <div class="version">PROTOTYPE 0.14</div>
+      <div class="version">PROTOTYPE 0.15</div>
       <p class="keys">TECLADO · WASD O FLECHAS: MOVER · J: PASE (MANTENER: POR ARRIBA) O CAMBIAR · K: TIRO (MANTENER PARA MÁS FUERZA) O BARRIDA · L: REGATE · SHIFT: SPRINT · ESC: PAUSA</p>
     </div>
   </div>

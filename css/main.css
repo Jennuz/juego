@@ -639,3 +639,37 @@ body:not([data-buttons="solidos"]) .status small { color: #e5eee8; }
 @media (orientation: portrait) and (max-width: 760px) {
   #rotate { display: grid; }
 }
+
+/* Quién llevas y cuánta energía le queda */
+#who { display: flex; align-items: center; gap: 7px; padding-left: 4px; font-size: 9px; letter-spacing: .06em; text-shadow: 0 1px 3px rgba(0,0,0,.9); opacity: .85; }
+#who span { width: 46px; height: 4px; border-radius: 2px; background: rgba(0,0,0,.5); overflow: hidden; }
+#whoBar { display: block; width: 100%; height: 100%; background: var(--lime); }
+#whoBar.mid { background: #ffc62e; }
+#whoBar.low { background: #ff5a3c; }
+
+#card.sub i { width: 26px; background: linear-gradient(90deg, #37c566 48%, transparent 48% 52%, #e5261f 52%); transform: none; }
+
+#bench:empty { display: none; }
+#bench { width: min(560px, 92vw); text-align: left; }
+#bench p { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: 6px 0 8px; }
+#bench > div { display: grid; grid-template-columns: 1fr 120px 38px 100px; align-items: center; gap: 12px; padding: 4px 0; border-top: 1px solid var(--line); }
+#bench b { margin-right: 8px; font-size: 14px; }
+#bench small { font-size: 9px; letter-spacing: .08em; color: #d2ddd6; }
+#bench em { height: 7px; border-radius: 4px; background: rgba(255,255,255,.16); overflow: hidden; }
+#bench u { display: block; height: 100%; background: var(--lime); }
+#bench .mid u { background: #ffc62e; }
+#bench .low u { background: #ff5a3c; }
+#bench strong { font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+#bench .mini-btn { padding: 9px 12px; font-size: 10px; }
+#bench .mini-btn.on { border-color: var(--lime); color: var(--lime); }
+#bench .mini-btn:disabled { opacity: .4; }
+#bench .going small { color: var(--lime); }
+.changing .options { display: none; }
+@media (max-height: 460px) {
+  .changing .panel h1 { font-size: 24px; }
+  .changing .panel .main-actions { margin-top: 8px; }
+  .changing .main-actions .play { padding: 8px 26px; }
+  #bench p { margin: 3px 0 5px; }
+  #bench > div { padding: 2px 0; }
+  #bench .mini-btn { padding: 8px 12px; }
+}

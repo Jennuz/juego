@@ -50,16 +50,16 @@ export const TEAMS = [
 ];
 
 // Apellidos inventados, en el orden de la plantilla. Tu equipo: medio, 2 defensas, 2 delanteros y portero.
-// Rivales: 2 defensas, medio, 2 delanteros y portero.
+// Rivales: 2 defensas, medio, 2 delanteros y portero. Los tres últimos de cada lista son los suplentes.
 const NAMES = {
-  you: ['VERA', 'ROJAS', 'PINO', 'LUNA', 'SOTO', 'ARCE'],
-  voltios: ['BRAVO', 'MEZA', 'RAYO', 'CHISPA', 'ORTIZ', 'CANO'],
-  laguna: ['RIVAS', 'PONCE', 'MAREA', 'DELMAR', 'ISLAS', 'FARO'],
-  glaciar: ['FROST', 'NIEVES', 'POLAR', 'ALBA', 'HIELO', 'MURO'],
-  coral: ['ARENAS', 'COSTA', 'BRISA', 'PALMA', 'SALAS', 'ROCA'],
-  nebulosa: ['ASTOR', 'ORION', 'COMETA', 'VEGA', 'SOLAR', 'ECLIPSE'],
-  brasas: ['FUEGO', 'CARBÓN', 'FLAMA', 'TORRES', 'VOLCÁN', 'CENIZA'],
-  titanio: ['HIERRO', 'ACERO', 'REY', 'CORONA', 'IMPERIO', 'ESCUDO']
+  you: ['VERA', 'ROJAS', 'PINO', 'LUNA', 'SOTO', 'ARCE', 'NÚÑEZ', 'SILVA', 'LEÓN'],
+  voltios: ['BRAVO', 'MEZA', 'RAYO', 'CHISPA', 'ORTIZ', 'CANO', 'LARA', 'TRUENO', 'PARDO'],
+  laguna: ['RIVAS', 'PONCE', 'MAREA', 'DELMAR', 'ISLAS', 'FARO', 'ROMERO', 'OLMOS', 'PLAYA'],
+  glaciar: ['FROST', 'NIEVES', 'POLAR', 'ALBA', 'HIELO', 'MURO', 'ANDES', 'CRUZ', 'BLANCO'],
+  coral: ['ARENAS', 'COSTA', 'BRISA', 'PALMA', 'SALAS', 'ROCA', 'ACOSTA', 'MARINO', 'VALLE'],
+  nebulosa: ['ASTOR', 'ORION', 'COMETA', 'VEGA', 'SOLAR', 'ECLIPSE', 'LUCERO', 'MARTE', 'CIELO'],
+  brasas: ['FUEGO', 'CARBÓN', 'FLAMA', 'TORRES', 'VOLCÁN', 'CENIZA', 'LEÑA', 'CHACÓN', 'SOLIS'],
+  titanio: ['HIERRO', 'ACERO', 'REY', 'CORONA', 'IMPERIO', 'ESCUDO', 'PLATA', 'DUQUE', 'BRONCE']
 };
 export const nameOf = (id, idx) => (NAMES[id] && NAMES[id][idx]) || '';
 

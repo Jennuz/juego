@@ -1,6 +1,8 @@
 // Estadio: césped, líneas, arcos, vallas, gradas, público, techo y cielo.
 // Todo es geometría generada por código y se dibuja en pocas llamadas.
 
+import { Benches, Flags, banners, crowdMotion } from './fans.js';
+
 const ROWS_LOW = 10;
 const ROWS_UP = 9;
 const ROW_DEPTH = 0.9;
@@ -60,7 +62,9 @@ export class Stadium {
     this.crowd = [];
     this.dimmed = [];
     this.nets = [];
-    this.cheer = 0;
+    this.cheer = 0; // alegría de cada hinchada, en segundos
+    this.cheerAway = 0;
+    this.nextWave = 40;
     this.time = 0;
 
     this._sky();
@@ -72,6 +76,12 @@ export class Stadium {
     this._stands();
     this._crowd();
     this._roof();
+    const cloth = this._mat('clothMat', '#ffffff', 0.18);
+    cloth.backFaceCulling = false;
+    this.flags = new Flags(scene);
+    this.flags.mesh.material = cloth;
+    this.write = banners(scene, (...a) => this._texture(...a));
+    this.benches = new Benches(scene, this._mat('benchMat', '#ffffff', 0.1));
   }
 
   /** Cambia la hora del partido: 'dia', 'tarde' o 'noche'. */
@@ -140,19 +150,37 @@ export class Stadium {
   /** El público se levanta un momento: ocasión, atajada, palo… */
   excite(seconds) {
     this.cheer = Math.max(this.cheer, seconds);
+    this.cheerAway = Math.max(this.cheerAway, seconds * 0.7);
   }
 
-  /** El público salta durante unos segundos. */
-  celebrate() {
-    this.cheer = 4;
+  /** Salta la hinchada que corresponde; la otra se queda sentada. */
+  celebrate(home = true) {
+    this.cheer = home ? 5 : 0;
+    this.cheerAway = home ? 0 : 5;
+    this.wave = null;
+  }
+
+  /** Viste a la hinchada local, sus lienzos y su banca. */
+  setHome(kit, name) {
+    this._recolor('fanHome', [kit.shirt, kit.trim, kit.shirt, kit.shorts, '#e9dfd0']);
+    this.flags.paint(false, [kit.shirt, kit.trim]);
+    this.write('home', `SIEMPRE ${name}`, kit.trim, kit.shirt);
+    this.benches.dress('home', kit);
   }
 
   /** Viste a la hinchada visitante con los colores del rival. */
-  setAwayFans(hexes) {
+  setAway(team) {
+    this._recolor('fanAway', team.fans);
+    this.flags.paint(true, [team.fans[0], team.fans[1]]);
+    this.write('away', `VAMOS ${team.name}`, team.fans[1], team.fans[0]);
+    this.benches.dress('away', team.kit);
+  }
+
+  _recolor(list, hexes) {
     const colors = hexes.map(C3);
     for (const mesh of this.crowd) {
-      if (!mesh.fanAway.length) continue;
-      for (const at of mesh.fanAway) {
+      if (!mesh[list].length) continue;
+      for (const at of mesh[list]) {
         const c = colors[Math.floor(Math.random() * colors.length)];
         mesh.fanColors[at] = c.r;
         mesh.fanColors[at + 1] = c.g;
@@ -172,10 +200,29 @@ export class Stadium {
   update(dt) {
     this.time += dt;
     this.cheer = Math.max(0, this.cheer - dt);
-    const amp = 0.03 + Math.min(1, this.cheer) * 0.32;
-    const speed = this.cheer > 0 ? 9 : 2.2;
-    this.phase = (this.phase || 0) + dt * speed;
-    this.crowd.forEach((m, i) => { m.position.y = Math.abs(Math.sin(this.phase + i * 1.7)) * amp; });
+    this.cheerAway = Math.max(0, this.cheerAway - dt);
+    const home = Math.min(1, this.cheer);
+    const away = Math.min(1, this.cheerAway);
+    this.phase = (this.phase || 0) + dt * (home + away > 0 ? 9 : 2.2);
+    if (this.motion) {
+      // Con el partido tranquilo, de vez en cuando sale la ola
+      if (this.wave == null) {
+        this.nextWave -= dt;
+        if (this.nextWave <= 0 && home + away === 0) { this.wave = 0; this.nextWave = 55 + Math.random() * 45; }
+      } else {
+        this.wave += dt * 0.85;
+        if (this.wave > Math.PI * 4) this.wave = null;
+      }
+      this.motion.phase = this.phase;
+      this.motion.home = home;
+      this.motion.away = away;
+      this.motion.wave = this.wave == null ? 99 : this.wave;
+    } else this.crowd.forEach((m, i) => { m.position.y = Math.abs(Math.sin(this.phase + i * 1.7)) * (0.03 + home * 0.32); });
+    // Las banderas se recalculan cuadro por medio: no se nota y cuesta la mitad
+    this.flagTime = (this.flagTime || 0) + dt;
+    this.flagSkip = !this.flagSkip;
+    if (!this.lowDetail && this.flagSkip) { this.flags.update(this.flagTime, home, away); this.flagTime = 0; }
+    this.benches.update(dt, home, away);
     this._updateNet(dt);
     this._updateRain(dt);
     this.boardTex.uOffset = (this.time * 0.012) % 1;
@@ -571,7 +618,7 @@ export class Stadium {
     const palettes = [home, away, mixed].map((p) => p.map((h) => { const c = C3(h); return [c.r, c.g, c.b, 1]; }));
 
     // Cuatro sectores x dos grupos: permite descartar los que no se ven y que salten alternados
-    const groups = Array.from({ length: 8 }, () => ({ m: [], c: [], away: [] }));
+    const groups = Array.from({ length: 8 }, () => ({ m: [], c: [], away: [], home: [] }));
     const addRow = (o, y, density) => {
       const path = bowlPath(o, y);
       let carry = Math.random();
@@ -601,7 +648,7 @@ export class Stadium {
           const main = z < -30 ? 1 : 0; // fondo lejano: hinchada visitante
           const fan = Math.random() < 0.72;
           const pal = palettes[fan ? main : 2];
-          if (fan && main === 1) g.away.push(g.c.length);
+          if (fan) (main ? g.away : g.home).push(g.c.length);
           g.c.push(...pal[Math.floor(Math.random() * pal.length)]);
         }
       }
@@ -610,6 +657,7 @@ export class Stadium {
     for (let i = 0; i < ROWS_UP; i++) addRow(UP_OFFSET + (i + 0.55) * ROW_DEPTH, UP_BASE + i * UP_RISE, 0.68);
 
     const mat = this._mat('crowdMat', '#ffffff', 0.12);
+    this.motion = crowdMotion(mat);
     groups.forEach((g, i) => {
       const mesh = person();
       mesh.name = `crowd_${i}`;
@@ -618,6 +666,7 @@ export class Stadium {
       mesh.thinInstanceSetBuffer('matrix', new Float32Array(g.m), 16, true);
       mesh.fanColors = new Float32Array(g.c);
       mesh.fanAway = g.away;
+      mesh.fanHome = g.home;
       mesh.thinInstanceSetBuffer('color', mesh.fanColors, 4, false);
       mesh.thinInstanceRefreshBoundingInfo(true);
       this.crowd.push(mesh);

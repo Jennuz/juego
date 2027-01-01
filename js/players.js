@@ -16,11 +16,17 @@ const LOOKS = [
   ['c', 'short01', 'claro', 1.87, 0.35, [1, 0.96, 0.93]], ['b', 'short02', 'negro', 1.9, 0.9, [0.95, 0.92, 0.9]],
   ['a', null, 'castano', 1.81, 0.8, [0.98, 0.93, 0.9]], ['e', 'afro01', 'negro', 1.83, 0.4, [0.74, 0.62, 0.52]],
   ['d', 'short02', 'negro', 1.85, 0.2, [0.9, 0.84, 0.78]], ['a', 'short04', 'rubio', 1.94, 0, [1, 0.97, 0.95]],
-  ['e', null, 'castano', 1.84, 0.45, [0.96, 0.9, 0.86]] // árbitro
+  ['e', null, 'castano', 1.84, 0.45, [0.96, 0.9, 0.86]], // árbitro
+  // Suplentes: tres locales y tres visitantes
+  ['d', 'short02', 'castano', 1.82, 0.5, [0.94, 0.88, 0.82]], ['a', 'short04', 'negro', 1.87, 0.7, [0.95, 0.89, 0.84]], ['b', 'short02', 'negro', 1.81, 0.3, [1.15, 1.08, 1.02]],
+  ['e', 'short01', 'rubio', 1.86, 0.3, [1, 0.95, 0.92]], ['c', 'short02', 'castano', 1.79, 0, [0.95, 0.88, 0.82]], ['b', null, 'negro', 1.89, 0.7, [0.9, 0.88, 0.86]]
 ];
 export const REFEREE = 12;
 const REFEREE_SHIRTS = ['#17191d', '#e63f8c', '#27b6dc', '#f0e13a'];
 const NUMBERS = [10, 2, 4, 7, 9, 1];
+const BENCH_NUMBERS = [8, 11, 5];
+/** Aspecto de cada persona: who 0-5 titulares, 6-8 suplentes. */
+export const lookOf = (home, who) => (who < 6 ? (home ? 0 : 6) + who : (home ? 13 : 16) + who - 6);
 
 // Uniformes de tu equipo. need: puntos totales para desbloquearlos
 export const HOME_KITS = [
@@ -254,7 +260,7 @@ export class PlayerFactory {
       mesh.alwaysSelectAsActiveMesh = true;
       meshes.push(mesh);
     }
-    return { pivot, meshes, animator: new PlayerAnimator(model, pivot, index % 6 === 5) };
+    return { pivot, meshes, animator: new PlayerAnimator(model, pivot, index === 5 || index === 11) };
   }
 
   paint(index, kit) {
@@ -262,7 +268,7 @@ export class PlayerFactory {
     if (!tex) return;
     const ctx = tex.getContext();
     ctx.setTransform(RES / SIZE, 0, 0, RES / SIZE, 0, 0);
-    paintKit(ctx, kit, index === REFEREE ? null : NUMBERS[index % 6], this.detail);
+    paintKit(ctx, kit, index === REFEREE ? null : index > REFEREE ? BENCH_NUMBERS[(index - 13) % 3] : NUMBERS[index % 6], this.detail);
     tex.update(false);
   }
 
@@ -273,9 +279,23 @@ export class PlayerFactory {
     this.paint(REFEREE, { shirt, trim: shirt === '#17191d' ? '#e8e8e8' : '#17191d', shorts: '#17191d', socks: '#17191d', number: '#f4f4f2', pattern: 'plain', boots: '#26282c' });
   }
 
-  paintHome(kit) { for (let i = 0; i < 6; i++) this.paint(i, i === 5 ? HOME_GK : kit); }
+  paintHome(kit) {
+    this.homeKit = kit;
+    for (const i of [0, 1, 2, 3, 4, 5, 13, 14, 15]) this.paint(i, i === 5 ? HOME_GK : kit);
+  }
 
-  paintAway(kit) { for (let i = 6; i < 12; i++) this.paint(i, i === 11 ? { ...AWAY_GK, ...kit.keeper } : kit); }
+  paintAway(kit) {
+    this.awayKit = kit;
+    for (const i of [6, 7, 8, 9, 10, 11, 16, 17, 18]) this.paint(i, i === 11 ? { ...AWAY_GK, ...kit.keeper } : kit);
+  }
+
+  /** Suplente recién llegado a la cancha, ya vestido. */
+  createSub(index, parent) {
+    const model = this.create(`sub_${index}`, index, parent);
+    const kit = index < 16 ? this.homeKit : this.awayKit;
+    if (kit) this.paint(index, kit);
+    return model;
+  }
 }
 
 // ---------- animación

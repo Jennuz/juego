@@ -16,15 +16,19 @@ export class GameAudio {
     }
   }
 
-  _ensure() {
+  _ensure(given) {
     if (this.ctx) return;
     const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
+    if (!Ctx && !given) return;
+    const ctx = given || new Ctx();
     this.ctx = ctx;
     this.master = ctx.createGain();
     this.master.gain.value = 0.6;
-    this.master.connect(ctx.destination);
+    // Evita que se sature cuando coinciden gol, cantos y tambores
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = -14;
+    limit.ratio.value = 8;
+    this.master.connect(limit).connect(ctx.destination);
 
     const len = ctx.sampleRate * 4;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -51,6 +55,19 @@ export class GameAudio {
     src.connect(band).connect(wave).connect(this.crowd).connect(this.master);
     src.start();
     lfo.start();
+    // Segunda capa, más aguda: voces sueltas
+    const far = ctx.createBufferSource();
+    far.buffer = this.noise;
+    far.loop = true;
+    far.playbackRate.value = 0.8;
+    const high = ctx.createBiquadFilter();
+    high.type = 'bandpass';
+    high.frequency.value = 1250;
+    high.Q.value = 1.4;
+    const soft = ctx.createGain();
+    soft.gain.value = 0.3;
+    far.connect(high).connect(soft).connect(this.crowd);
+    far.start();
     if (this.rainOn) this.setRain(true);
   }
 
@@ -124,7 +141,9 @@ export class GameAudio {
     if (!this.live) return;
     this.nextChant = (this.nextChant ?? 9) - dt;
     if (this.nextChant > 0) return;
-    this.nextChant = 16 + Math.random() * 16;
+    this.nextChant = 17 + Math.random() * 15;
+    this.chant = (this.chant || 0) + 1;
+    if (this.chant % 2) { this.sing(); return; }
     const beat = [0, 0.5, 1, 1.25, 1.5, 2, 2.25, 2.5, 2.75, 3, 3.5];
     for (let bar = 0; bar < 2; bar++) {
       for (const b of beat) {
@@ -134,6 +153,64 @@ export class GameAudio {
       }
     }
   }
+
+  /** Muchas gargantas con una misma nota: la vocal la dan dos filtros. */
+  _voices(freq, to, peak, attack, hold, delay = 0, vowel = [480, 860]) {
+    if (!this.live) return;
+    const t = this.ctx.currentTime + delay;
+    const end = t + attack + hold + 0.16;
+    const out = this.ctx.createGain();
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.linearRampToValueAtTime(peak, t + attack);
+    out.gain.setValueAtTime(peak, t + attack + hold);
+    out.gain.linearRampToValueAtTime(0.0001, end);
+    out.connect(this.master);
+    const forms = vowel.map((f) => {
+      const b = this.ctx.createBiquadFilter();
+      b.type = 'bandpass';
+      b.frequency.value = f;
+      b.Q.value = 3.2;
+      b.connect(out);
+      return b;
+    });
+    for (const [k, late] of [[0.988, 0.03], [1, 0], [1.011, 0.05], [0.5, 0.02]]) {
+      const o = this.ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(freq * k, t + late);
+      o.frequency.linearRampToValueAtTime(to * k, end);
+      forms.forEach((b) => o.connect(b));
+      o.start(t + late);
+      o.stop(end + 0.05);
+    }
+  }
+
+  /** Canto de la hinchada con bombo, melodía propia. */
+  sing() {
+    const beat = 0.46;
+    const tune = [[0, 196, 1], [1, 220, 1], [2, 247, 1.5], [3.5, 220, 0.5], [4, 196, 1], [5, 165, 1], [6, 196, 2],
+      [8, 220, 1], [9, 247, 1], [10, 294, 1.5], [11.5, 247, 0.5], [12, 220, 1], [13, 247, 1], [14, 196, 2]];
+    for (const [at, f, len] of tune) this._voices(f, f * 0.99, 0.17, 0.07, len * beat - 0.2, at * beat);
+    for (let i = 0; i < 16; i++) {
+      this._tone(92, 55, i % 4 ? 0.1 : 0.19, 0.18, 'sine', i * beat);
+      if (i % 2) this._burst(1500, 0.9, 0.07, 0.004, 0.07, 'bandpass', i * beat);
+    }
+  }
+
+  /** ¡Uuuh! de ocasión perdida. */
+  ooh() {
+    this._voices(262, 175, 0.34, 0.12, 0.75, 0, [330, 760]);
+    this._burst(520, 0.8, 0.2, 0.15, 1.1);
+  }
+
+  ole() { this._voices(247, 262, 0.2, 0.05, 0.1, 0, [480, 900]); this._voices(330, 294, 0.24, 0.04, 0.28, 0.2, [560, 1700]); }
+
+  /** Aplausos sueltos. */
+  clap(strength = 1) {
+    for (let i = 0; i < 34; i++) this._burst(1300 + Math.random() * 900, 1.1, 0.05 * strength * (0.5 + Math.random()), 0.003, 0.05, 'bandpass', Math.random() * 1.7);
+  }
+
+  /** El balón en la red. */
+  net() { this._burst(3200, 0.6, 0.2, 0.01, 0.3); }
 
   /** Silbidos y abucheo tras una falta del rival. */
   boo() {

@@ -72,7 +72,7 @@ export class MatchAI {
   _makeTeam(name, dir, specs, skill) {
     const team = { name, dir, skill, style: STYLE, agents: [] };
     team.agents = specs.map(({ ent, role, x, u, user }, idx) => ({
-      ent, role, team, user: !!user, idx, cards: 0, wall: false,
+      ent, role, team, user: !!user, idx, who: idx, energy: 1, cards: 0, wall: false,
       pos: ent.root.position,
       vel: { x: 0, z: 0 },
       base: { x, u },
@@ -83,6 +83,7 @@ export class MatchAI {
     }));
     team.keeper = team.agents.find((a) => a.role === 'GK');
     team.squad = team.agents.slice();
+    team.subs = [6, 7, 8];
     return team;
   }
 
@@ -95,9 +96,38 @@ export class MatchAI {
   resetSquads() {
     for (const team of [this.home, this.away]) {
       team.agents = team.squad.slice();
-      for (const a of team.agents) { a.cards = 0; a.ent.root.setEnabled(true); }
+      team.subs = [6, 7, 8];
+      for (const a of team.agents) { a.cards = 0; a.who = a.idx; a.energy = 1; a.ent.root.setEnabled(true); }
     }
     this.agents = [...this.home.agents, ...this.away.agents];
+  }
+
+  // ---------- Cansancio y cambios ----------
+
+  /** Correr cansa, y esprintar mucho más. Se recupera algo cuando el juego está detenido. */
+  _tire(dt) {
+    if (!this.home.human || this.duel) return;
+    const full = this.matchTime || 240;
+    const rest = this.out || this.restart;
+    for (const a of this.agents) {
+      if (a.role === 'GK') continue;
+      const v = Math.hypot(a.vel.x, a.vel.z);
+      a.energy = rest ? Math.min(1, a.energy + dt * 0.25 / full) : Math.max(0, a.energy - dt * (v / 8) ** 2 * 1.45 / full);
+    }
+  }
+
+  /** El cansancio se nota, pero nunca impide correr: a lo más un 10 % menos. */
+  pace(a) { return 0.9 + 0.1 * Math.min(1, a.energy / 0.55); }
+
+  /** who: suplente (6 a 8) que entra por el jugador. */
+  substitute(a, who) {
+    const { team } = a;
+    if (!team.subs.includes(who) || !team.agents.includes(a) || a.role === 'GK') return false;
+    const left = a.who;
+    team.subs = team.subs.filter((s) => s !== who);
+    Object.assign(a, { who, energy: 1, cards: 0, stun: 0 });
+    this.onEvent('sub', a, { left });
+    return true;
   }
 
   _sendOff(a) {
@@ -344,6 +374,7 @@ export class MatchAI {
   update(dt) {
     this.kickoffTimer = Math.max(0, this.kickoffTimer - dt);
     this.receiverTimer -= dt;
+    this._tire(dt);
     if (this.receiverTimer <= 0) this.receiver = null;
     for (const a of this.agents) {
       a.noControl = Math.max(0, a.noControl - dt);
@@ -1083,7 +1114,7 @@ export class MatchAI {
   }
 
   _intercept(a) {
-    const speed = a.user ? 8.5 : 8.4 * a.team.skill.speed;
+    const speed = (a.user ? 8.5 : 8.4 * a.team.skill.speed) * this.pace(a);
     // Solo se ataca por alto donde conviene cabecear; en el resto se espera que baje
     const u = a.pos.z * a.team.dir;
     const reach = this.airBall && (a.role === 'GK' || u > 33 || u < -26) ? 2.2 : 1.1;
@@ -1621,7 +1652,7 @@ export class MatchAI {
     const dx = target.x - a.pos.x;
     const dz = target.z - a.pos.z;
     const d = Math.hypot(dx, dz);
-    let max = a.role === 'GK' ? speed : speed * a.team.skill.speed;
+    let max = a.role === 'GK' ? speed : speed * a.team.skill.speed * this.pace(a);
     if (a.stun > 0) max *= 0.25;
     // Frena al llegar para no oscilar sobre el objetivo
     const want = d > stop ? Math.min(max, (d - stop) * 5 + 0.4) : 0;
