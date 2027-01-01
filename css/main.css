@@ -160,6 +160,40 @@ button { touch-action: manipulation; }
 #banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 #banner.rival { color: #ffd24a; }
 
+#power {
+  position: fixed;
+  left: 42%;
+  bottom: max(26px, env(safe-area-inset-bottom));
+  width: min(190px, 26vw);
+  height: 10px;
+  transform: translateX(-50%);
+  border: 2px solid rgba(255,255,255,.85);
+  border-radius: 6px;
+  background: rgba(7,18,14,.7);
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+#power.show { opacity: 1; }
+#power i {
+  display: block;
+  height: 100%;
+  background: var(--lime);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+#power.over i { background: #ff5a3c; }
+
+#fade {
+  position: fixed;
+  inset: 0;
+  background: #07130f;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .28s;
+}
+#fade.on { opacity: 1; transition: none; }
+
 #overlay {
   position: fixed;
   inset: 0;

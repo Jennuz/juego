@@ -8,7 +8,8 @@ export class TouchControls {
     this.sprintKey = false; // tecla Shift
 
     this.onPass = null;
-    this.onShoot = null;
+    this.onShoot = null; // al apretar TIRO
+    this.onShootEnd = null; // al soltarlo
 
     this._initJoystick('padMove', 'stickMove', 42, (vec) => {
       this.move.x = vec.x;
@@ -128,6 +129,7 @@ export class TouchControls {
     });
     window.addEventListener('keyup', (e) => {
       if (held.delete(e.code)) apply();
+      else if (['KeyK', 'KeyX', 'Space'].includes(e.code)) this.onShootEnd && this.onShootEnd();
       else if (e.code.startsWith('Shift')) { this.sprintKey = false; this._syncSprint(); }
     });
     window.addEventListener('blur', () => {
@@ -153,9 +155,30 @@ export class TouchControls {
     };
 
     bindTap(btnPass, () => this.onPass && this.onPass());
-    bindTap(btnShoot, () => this.onShoot && this.onShoot());
+    if (btnShoot) this._initShoot(btnShoot);
 
     if (btnSprint) this._initSprint(btnSprint);
+  }
+
+  /** TIRO se mantiene para cargar potencia y se suelta para disparar. */
+  _initShoot(btn) {
+    let pointer = null;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (pointer !== null) return;
+      pointer = e.pointerId;
+      try { btn.setPointerCapture(pointer); } catch { /* el puntero ya no existe */ }
+      btn.classList.add('active');
+      if (this.onShoot) this.onShoot();
+    });
+    const release = (e) => {
+      if (e.pointerId !== pointer) return;
+      pointer = null;
+      btn.classList.remove('active');
+      if (this.onShootEnd) this.onShootEnd();
+    };
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(ev, release);
+    window.addEventListener('blur', () => { pointer = null; btn.classList.remove('active'); });
   }
 
   /**
