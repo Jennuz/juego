@@ -1,0 +1,10 @@
+moves.json contiene fragmentos adaptados de la base de captura de movimiento de la
+Universidad Carnegie Mellon (CMU Graphics Lab Motion Capture Database).
+
+"The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217."
+
+Es de uso libre: puede copiarse, modificarse y redistribuirse sin pedir permiso
+(http://mocap.cs.cmu.edu/faqs.php). Se partió de la versión limpia que publica dm_control
+(Google DeepMind, Apache 2.0). Tomas usadas: 009_02, 016_03, 016_15, 016_35, 069_53,
+077_02, 078_29, 127_08 y 127_23.

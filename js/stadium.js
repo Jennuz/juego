@@ -286,9 +286,9 @@ export class Stadium {
   _pitch() {
     // Una baldosa = 11 m: dos franjas de corte a lo ancho del campo
     const tex = this._texture('grassTex', 1024, 1024, (ctx, w, h) => {
-      ctx.fillStyle = '#2f8a3e';
+      ctx.fillStyle = '#47823c';
       ctx.fillRect(0, 0, w, h / 2);
-      ctx.fillStyle = '#26773a';
+      ctx.fillStyle = '#3a7235';
       ctx.fillRect(0, h / 2, w, h / 2);
       // Briznas finas y en varias direcciones, con algo de variación de tono
       ctx.lineWidth = 1.3;
@@ -644,6 +644,8 @@ export class Stadium {
     if (light === !!this.light) return;
     this.light = light;
     this.wave = null;
+    if (!light) this._grassDetail();
+    this.grassMat.detailMap.isEnabled = !light;
     this.fullPerson = this.fullPerson || BABYLON.VertexData.ExtractFromMesh(this.crowd[0]);
     const shape = light ? this._simplePerson() : this.fullPerson;
     for (const m of this.crowd) {
@@ -652,6 +654,49 @@ export class Stadium {
       m.position.y = 0;
       m.thinInstanceRefreshBoundingInfo(true);
     }
+  }
+
+  /** Relieve de las briznas, visible de cerca. Solo en la versión PC. */
+  _grassDetail() {
+    if (this.grassMat.detailMap.texture) return;
+    const N = 512;
+    const high = new Float32Array(N * N);
+    for (let i = 0; i < 15000; i++) {
+      // Cada brizna: un trazo corto que sube hacia la punta
+      let x = Math.random() * N;
+      let y = Math.random() * N;
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.7;
+      const long = 7 + Math.random() * 13;
+      const tall = 0.45 + Math.random() * 0.55;
+      for (let k = 0; k < long; k++) {
+        const at = ((y | 0) & (N - 1)) * N + ((x | 0) & (N - 1));
+        high[at] = Math.max(high[at], tall * (0.35 + (0.65 * k) / long));
+        x = (x + Math.cos(a) + N) % N;
+        y = (y + Math.sin(a) + N) % N;
+      }
+    }
+    const tex = this._texture('grassDetail', N, N, (ctx) => {
+      const image = ctx.createImageData(N, N);
+      const h = (x, y) => high[(y & (N - 1)) * N + (x & (N - 1))];
+      for (let y = 0; y < N; y++) {
+        for (let x = 0; x < N; x++) {
+          const i = (y * N + x) * 4;
+          // Rojo: tono; verde y alfa: inclinación de la superficie
+          image.data[i] = 88 + h(x, y) * 92;
+          image.data[i + 1] = 127.5 + (h(x, y + 1) - h(x, y - 1)) * 70;
+          image.data[i + 2] = 127;
+          image.data[i + 3] = Math.max(1, 127.5 + (h(x - 1, y) - h(x + 1, y)) * 70);
+        }
+      }
+      ctx.putImageData(image, 0, 0);
+    });
+    tex.hasAlpha = true;
+    tex.uScale = 88 / 2.6;
+    tex.vScale = 121 / 2.6;
+    const d = this.grassMat.detailMap;
+    d.texture = tex;
+    d.diffuseBlendLevel = 0.55;
+    d.bumpLevel = 0.9;
   }
 
   _crowd() {

@@ -24,7 +24,9 @@ export class Replay {
     const last = this.frames[this.frames.length - 1];
     if (last && this.time - last.t < 1 / 40) return;
     const { ball, cast } = this.game;
-    const v = [ball.position.x, ball.position.y, ball.position.z, ball.rotation.x, ball.rotation.z];
+    const v = [ball.position.x, ball.position.y, ball.position.z];
+    const q = ball.rotationQuaternion;
+    v.push(q.x, q.y, q.z, q.w);
     for (const a of cast) {
       const r = a.ent.root;
       const p = a.ent.glbPivot;
@@ -32,7 +34,7 @@ export class Replay {
       if (!p) continue;
       v.push(p.position.y, p.rotation.x, p.rotation.y, p.rotation.z);
       const b = a.ent.animator.bones;
-      for (const [bone, axis] of a.ent.animator.tracks || TRACKS) v.push(b[bone].rotation[axis]);
+      for (const [bone, axis] of a.ent.animator.tracks || TRACKS) v.push((b[bone].rotationQuaternion || b[bone].rotation)[axis]);
     }
     this.frames.push({ t: this.time, v });
     while (this.frames[0].t < this.time - SECONDS) this.frames.shift();
@@ -69,8 +71,12 @@ export class Replay {
     };
     const { ball, cast } = this.game;
     ball.position.set(next(), next(), next());
-    ball.rotation.x = next();
-    ball.rotation.z = next();
+    const q = ball.rotationQuaternion;
+    // q y -q son el mismo giro: se toma el más cercano
+    const same = a.v[i] * b.v[i] + a.v[i + 1] * b.v[i + 1] + a.v[i + 2] * b.v[i + 2] + a.v[i + 3] * b.v[i + 3] < 0 ? -1 : 1;
+    const mixed = [0, 1, 2, 3].map((n) => a.v[i + n] * (1 - k) + b.v[i + n] * same * k);
+    i += 4;
+    q.set(...mixed).normalize();
     for (const g of cast) {
       const r = g.ent.root;
       const p = g.ent.glbPivot;
@@ -83,7 +89,7 @@ export class Replay {
       p.rotation.y = turn();
       p.rotation.z = next();
       const bones = g.ent.animator.bones;
-      for (const [bone, axis] of g.ent.animator.tracks || TRACKS) bones[bone].rotation[axis] = next();
+      for (const [bone, axis] of g.ent.animator.tracks || TRACKS) (bones[bone].rotationQuaternion || bones[bone].rotation)[axis] = next();
     }
     return this.at < f[f.length - 1].t;
   }

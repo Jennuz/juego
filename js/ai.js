@@ -1,11 +1,13 @@
+import { GRAVITY, RADIUS, aim, airSpeed, curlSpin, lob, rollPower, rollTime, step } from './ball.js';
+
 // IA de equipo. Trabaja solo en el plano x/z y no depende de Babylon.
 // "u" es el avance de un equipo: -50 = su propio arco, +50 = arco rival.
 
-const FRICTION = -Math.log(0.28); // mismo rozamiento de suelo que usa game.js
-const GRAVITY = 13.8;
 const HALF_W = 34;
 const HALF_L = 50;
 const CONTROL_DIST = 1.3;
+const ARRIVE = 9; // rapidez con la que un pase raso llega al compañero
+const THROW_LIFT = 3;
 
 export const DIFFICULTIES = {
   facil: { label: 'FÁCIL', speed: 0.86, react: 0.5, error: 0.13, tackle: 0.24, keeper: 3.4, reach: 1.1 },
@@ -50,9 +52,10 @@ function segmentDist(p, a, b) {
 }
 
 export class MatchAI {
-  constructor({ ball, ballVel, ballRadius, home, away, onEvent }) {
+  constructor({ ball, ballVel, ballSpin, ballRadius, home, away, onEvent }) {
     this.ball = ball.position;
     this.ballVel = ballVel;
+    this.ballSpin = ballSpin;
     this.ballRadius = ballRadius;
     this.onEvent = onEvent || (() => {});
 
@@ -185,7 +188,7 @@ export class MatchAI {
     this.restart = null; // saque listo para hacerse
     this.airBall = false; // centro o pase alto que se puede cabecear
     this.duel = null; // lanzamiento de la tanda de penales
-    this.curl = null; // efecto del balón
+    this._spin(0); // efecto del balón
     this.ahead = null; // quiénes estaban adelantados cuando salió el último pase
     this.goalkick = false;
     this.ballVel.x = this.ballVel.y = this.ballVel.z = 0;
@@ -345,12 +348,11 @@ export class MatchAI {
   chip(x, dir, error) {
     const goalZ = HALF_L * dir;
     const d = Math.hypot(x - this.ball.x, goalZ - this.ball.z);
-    const t = clamp(0.75 + d * 0.022, 0.9, 1.4);
-    const drag = Math.log(1 / 0.84);
-    const k = drag / (1 - Math.exp(-drag * t));
-    this.ballVel.x = (x + noise() * error * 12 - this.ball.x) * k;
-    this.ballVel.z = (goalZ - this.ball.z) * k;
-    this.ballVel.y = (1.1 - this.ball.y + 0.5 * GRAVITY * t * t) / t + noise() * error * 6;
+    const t = clamp(0.85 + d * 0.022, 1, 1.5);
+    const vy = (1.1 - this.ball.y + 0.5 * GRAVITY * t * t) / t;
+    Object.assign(this.ballVel, lob(this.ball, x + noise() * error * 12, goalZ, vy, 1.1));
+    this.ballVel.y += noise() * error * 5;
+    this._backspin(12);
     // El portero venía saliendo: tarda en darse vuelta
     const k2 = (dir > 0 ? this.home : this.away).keeper;
     k2.stun = Math.max(k2.stun, 0.36);
@@ -397,11 +399,6 @@ export class MatchAI {
     if (this.airBall && this.ball.y < 0.6 && this.ballVel.y < 0) this.airBall = false;
     this._predictBall();
     this._autoSwitch(dt);
-    if (this.curl) {
-      this.ballVel.x += this.curl.ax * dt;
-      this.curl.t -= dt;
-      if (this.curl.t <= 0) this.curl = null;
-    }
 
     for (const team of [this.home, this.away]) {
       team.line = this._offsideLine(team);
@@ -435,7 +432,8 @@ export class MatchAI {
     const team = a.team.rival;
     const line = this.ahead.line * a.team.dir;
     for (const b of this.agents) { b.sliding = 0; b.boxSpot = null; }
-    this.owner = this.receiver = this.curl = this.ahead = null;
+    this.owner = this.receiver = this.ahead = null;
+    this._spin(0);
     this.airBall = false;
     this.lastTeam = team;
     this.ballVel.x = this.ballVel.y = this.ballVel.z = 0;
@@ -519,7 +517,8 @@ export class MatchAI {
 
     for (const b of this.agents) { b.sliding = 0; b.boxSpot = null; }
     victim.stun = 1.5;
-    this.owner = this.receiver = this.curl = null;
+    this.owner = this.receiver = null;
+    this._spin(0);
     this.airBall = false;
     this.lastTeam = team;
     this.ballVel.x = this.ballVel.y = this.ballVel.z = 0;
@@ -599,23 +598,32 @@ export class MatchAI {
     const e = t.team.skill.error;
     const x = (k.pos.x > 0 ? -1 : 1) * (1.6 + Math.random() * 1.3) + noise() * (0.9 + e * 16);
     const power = 21 + Math.random() * 2;
-    const time = Math.hypot(x - this.ball.x, HALF_L * d - this.ball.z) / (power * 0.92);
-    const ax = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 4);
-    this._aimShot(x - 0.5 * ax * time * time, HALF_L * d, power, 1.1 + Math.random() * 1.1 + Math.max(0, noise()) * e * 12);
+    const ax = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 5);
+    this._aimShot(x, HALF_L * d, power, 1.1 + Math.random() * 1.1 + Math.max(0, noise()) * e * 12, ax);
     this._kicked(t);
-    this.curl = { ax, t: time };
     this.onEvent('shot', t);
   }
 
-  /** Velocidad para pasar por (x, goalZ) a la altura indicada. */
-  _aimShot(x, goalZ, power, height) {
-    const dx = x - this.ball.x;
-    const dz = goalZ - this.ball.z;
-    const d = Math.hypot(dx, dz) || 1;
-    const t = d / (power * 0.93);
-    this.ballVel.x = (dx / d) * power;
-    this.ballVel.z = (dz / d) * power;
-    this.ballVel.y = (height - this.ball.y + 0.5 * GRAVITY * t * t) / t;
+  /** Velocidad para pasar por (x, goalZ) a la altura indicada. bend: aceleración lateral (efecto), en el eje x. */
+  _aimShot(x, goalZ, power, height, bend = 0) {
+    const d = Math.hypot(x - this.ball.x, goalZ - this.ball.z) || 1;
+    this._spin(bend ? curlSpin(bend, (power * (goalZ - this.ball.z)) / d) : 0);
+    Object.assign(this.ballVel, aim(this.ball, { x, y: height, z: goalZ }, power, this.ballSpin));
+  }
+
+  /** Deja el balón sin giro, salvo el lateral pedido. */
+  _spin(side) {
+    this.ballSpin.x = this.ballSpin.z = 0;
+    this.ballSpin.y = side;
+  }
+
+  /** Giro hacia atrás: el balón flota y frena al botar. Negativo: rueda hacia delante. */
+  _backspin(rate) {
+    const v = this.ballVel;
+    const d = Math.hypot(v.x, v.z) || 1;
+    this.ballSpin.x = (-v.z / d) * rate;
+    this.ballSpin.z = (v.x / d) * rate;
+    this.ballSpin.y = 0;
   }
 
   /** El portero elige lado en un penal. El usuario lo decide con el joystick. */
@@ -641,7 +649,7 @@ export class MatchAI {
     this.lastTouch = a;
     this.receiver = null;
     this.airBall = false;
-    this.curl = null;
+    this._spin(0);
     for (const b of this.agents) { b.boxSpot = null; b.wall = false; }
     a.sliding = 0;
     if (a.team.human && !a.user && a.role !== 'GK') this.setUser(a);
@@ -722,7 +730,8 @@ export class MatchAI {
     this.ballVel.y = 2;
     a.noControl = 0.25;
     this.lastTouch = a;
-    this.receiver = this.curl = this.ahead = null;
+    this.receiver = this.ahead = null;
+    this._spin(0);
     for (const b of this.agents) { b.wall = false; b.boxSpot = null; }
     this.onEvent('block', a);
   }
@@ -812,7 +821,7 @@ export class MatchAI {
     }
     this.owner = null;
     this.receiver = null;
-    this.curl = null;
+    this._spin(0);
     this.airBall = false;
     this.lastTeam = team;
     const field = team.agents.filter((a) => a.role !== 'GK');
@@ -994,17 +1003,19 @@ export class MatchAI {
   /** Balón por alto para que llegue a la altura de la cabeza. */
   _cross(from, mate, error) {
     const start = { x: this.ball.x, z: this.ball.z };
-    const vy = 9.2;
+    const vy = 8.6;
     const rise = 1.9 - Math.max(this.ballRadius, Math.min(this.ball.y, 1));
     const t = (vy + Math.sqrt(vy * vy - 2 * GRAVITY * rise)) / GRAVITY;
     const target = {
       x: clamp(mate.pos.x + mate.vel.x * t * 0.6, -16, 16) + noise() * error * 14,
       z: clamp(mate.pos.z + mate.vel.z * t * 0.6, -45.5, 45.5) + noise() * error * 14
     };
-    const drag = Math.log(1 / 0.84);
-    const k = drag / (1 - Math.exp(-drag * t));
-    this.ballVel.x = (target.x - start.x) * k;
-    this.ballVel.z = (target.z - start.z) * k;
+    // El centro viaja con rosca, cerrándose hacia el arco
+    this.ballSpin.x = this.ballSpin.z = 0;
+    this.ballSpin.y = -Math.sign(start.x || 1) * from.team.dir * 22;
+    const v = lob(this.ball, target.x, target.z, vy, 1.9, this.ballSpin);
+    this.ballVel.x = v.x;
+    this.ballVel.z = v.z;
     this.ballVel.y = vy;
     this._kicked(from);
     this.airBall = true;
@@ -1039,7 +1050,7 @@ export class MatchAI {
     if (onTarget) this.onEvent('save', k);
     // Cuanto más fuerte y más estirado llega, más rebota
     const stretch = Math.min(1, hyp(k.pos, this.ball) / k.team.skill.reach);
-    this.curl = null;
+    this._spin(0);
     if (speed > 13 && Math.random() < clamp((speed - 13) / 24 + stretch * 0.25, 0.08, 0.85)) {
       // Rechace hacia un costado
       this.lastTouch = k;
@@ -1090,19 +1101,12 @@ export class MatchAI {
   _predictBall() {
     const p = { x: this.ball.x, y: this.ball.y, z: this.ball.z };
     const v = { x: this.ballVel.x, y: this.ballVel.y, z: this.ballVel.z };
+    const w = { x: this.ballSpin.x, y: this.ballSpin.y, z: this.ballSpin.z };
     const h = 0.1;
     this.path = [{ t: 0, ...p }];
     for (let i = 1; i <= 32; i++) {
-      const grounded = p.y <= this.ballRadius + 0.02;
-      const drag = Math.pow(grounded ? 0.28 : 0.84, h);
-      p.x += v.x * h; p.z += v.z * h;
-      p.y += v.y * h - 0.5 * GRAVITY * h * h;
-      v.y -= GRAVITY * h;
-      v.x *= drag; v.z *= drag;
-      if (p.y < this.ballRadius) {
-        p.y = this.ballRadius;
-        v.y = v.y < -1.5 ? v.y * -0.52 : 0;
-      }
+      step(p, v, w, h / 2);
+      step(p, v, w, h / 2);
       // Fuera del campo ya no se puede jugar
       if (Math.abs(p.x) > HALF_W || Math.abs(p.z) > HALF_L) {
         p.x = clamp(p.x, -HALF_W, HALF_W);
@@ -1349,14 +1353,14 @@ export class MatchAI {
     let time = 0;
     for (let i = 0; i < 2; i++) {
       if (d < 23 && !high) {
-        power = clamp(FRICTION * d + 5.5, 9, 35);
-        time = -Math.log(1 - (FRICTION * d) / power) / FRICTION;
+        power = rollPower(d, ARRIVE);
+        time = rollTime(power, d);
         loft = 1;
       } else {
-        loft = clamp(6.5 + (d - 23) * 0.12, high ? 7.6 : 6.5, 9);
+        loft = clamp(5.9 + (d - 23) * 0.11, high ? 6.8 : 5.9, 8.6);
         const air = (2 * loft) / GRAVITY;
-        power = clamp((d - 3) / air / 0.9, high ? 6 : 12, 32);
-        time = air + 0.2;
+        power = clamp(airSpeed(Math.max(3, d - 2.5), air), high ? 6 : 12, 34);
+        time = air + 0.15;
       }
       target.x = clamp(mate.pos.x + mate.vel.x * time * 0.75, -30, 30);
       target.z = clamp(mate.pos.z + mate.vel.z * time * 0.75, -46, 46);
@@ -1368,7 +1372,7 @@ export class MatchAI {
       for (let f = 0.15; f <= 1.01; f += 0.17) {
         if (loft > 5 && f < 0.85) continue; // por alto solo se disputa la caída
         const x = d * f;
-        const ballT = loft > 5 ? time * f : -Math.log(Math.max(0.02, 1 - (FRICTION * x) / power)) / FRICTION;
+        const ballT = loft > 5 ? time * f : rollTime(power, x);
         const px = start.x + (target.x - start.x) * f;
         const pz = start.z + (target.z - start.z) * f;
         const rt = Math.max(0, Math.hypot(r.pos.x - px, r.pos.z - pz) - 1.1) / 7.5;
@@ -1377,7 +1381,7 @@ export class MatchAI {
     }
     // Cerca de la banda un pase fuerte se va fuera: llega más suave y vale menos
     const edge = Math.min(HALF_W - Math.abs(target.x), HALF_L - Math.abs(target.z));
-    if (edge < 9 && loft < 5) power = Math.max(9, power - (9 - edge) * 0.35);
+    if (edge < 9 && loft < 5) power = Math.max(8, power - (9 - edge) * 0.25);
     const safety = clamp((margin + 0.35) / 0.8, 0, 1) * (loft > 5 ? 0.7 : 1) * (edge < 6 ? 0.88 : 1)
       * (this._isAhead(mate) ? 0.05 : 1);
     return { mate, target, power, loft, safety, d };
@@ -1391,11 +1395,14 @@ export class MatchAI {
     const thrown = this._isThrow();
     const pressure = this._nearest(from.pos, from.team.rival.agents) < 2.5 ? 1.5 : 1;
     const ang = Math.atan2(pass.target.x - this.ball.x, pass.target.z - this.ball.z) + noise() * error * pressure;
-    const power = pass.power * (1 + noise() * error) * (thrown ? 0.72 : 1);
     this.ball.y = Math.max(this.ballRadius, Math.min(this.ball.y, thrown ? 2.1 : 1.1));
+    const fall = (THROW_LIFT + Math.sqrt(THROW_LIFT ** 2 + 2 * GRAVITY * 1.3)) / GRAVITY;
+    const power = (thrown ? clamp(airSpeed(pass.d, fall), 5, 17) : pass.power) * (1 + noise() * error);
     this.ballVel.x = Math.sin(ang) * power;
     this.ballVel.z = Math.cos(ang) * power;
-    this.ballVel.y = thrown ? 1.5 : pass.loft;
+    this.ballVel.y = thrown ? THROW_LIFT : pass.loft;
+    // Raso sale rodando; por alto, con giro hacia atrás para que caiga manso
+    this._backspin(thrown ? 4 : pass.loft > 5 ? 22 : -power / RADIUS);
     this._kicked(from, thrown ? 'throw' : 'kick');
     this.airBall = !thrown && pass.loft > 5;
     this.receiver = pass.mate;
@@ -1412,7 +1419,6 @@ export class MatchAI {
     // La barrera le tapa la salida del balón al portero
     this.blind = this.restart && this.restart.type === 'freekick' ? 0.42 : 0;
     if (this.duel) this.duel.kicked = true;
-    this.curl = null;
     this.restart = null;
     this.airBall = false;
     this.owner = null;
@@ -1473,11 +1479,13 @@ export class MatchAI {
     }
     const goalZ = HALF_L * a.team.dir;
     const spread = a.team.skill.error * (0.7 + shot.d / 30);
-    const ang = Math.atan2(shot.x - this.ball.x, goalZ - this.ball.z) + noise() * spread;
-    const power = 25 + Math.random() * 4;
-    this.ballVel.x = Math.sin(ang) * power;
-    this.ballVel.z = Math.cos(ang) * power;
-    this.ballVel.y = 2.2 + Math.random() * 4.2;
+    const x = shot.x + noise() * spread * shot.d;
+    const height = 0.3 + Math.random() * 1.7 + Math.max(0, noise()) * spread * shot.d * 0.7;
+    // De media distancia busca colocarla con rosca; de cerca, fuerza
+    const curled = shot.d > 13 && Math.random() < 0.45;
+    const power = curled ? 22.5 + Math.random() * 2.5 : 25.5 + Math.random() * 4;
+    const bend = curled ? -(Math.sign(shot.x - this.ball.x) || 1) * (5 + Math.random() * 4) : noise() * 2;
+    this._aimShot(x, goalZ, power, height, bend);
     this._kicked(a);
     this.onEvent('shot', a);
   }
@@ -1527,7 +1535,8 @@ export class MatchAI {
         if (a.pos.z * a.team.dir < -26 && pressure < 2.2) {
           this.ballVel.x = (Math.sign(a.pos.x) || 1) * (5 + Math.random() * 6);
           this.ballVel.z = a.team.dir * 23;
-          this.ballVel.y = 8;
+          this.ballVel.y = 7.4;
+          this._backspin(15);
           this._kicked(a);
           this.onEvent('clear', a);
           return undefined;
@@ -1562,7 +1571,8 @@ export class MatchAI {
         else if (k.holdTime > 3) {
           this.ballVel.x = noise() * 10;
           this.ballVel.z = dir * 26;
-          this.ballVel.y = 9;
+          this.ballVel.y = 8.4;
+          this._backspin(25);
           this._kicked(k);
         }
       }
