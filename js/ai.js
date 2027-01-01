@@ -1,0 +1,789 @@
+// IA de equipo. Trabaja solo en el plano x/z y no depende de Babylon.
+// "u" es el avance de un equipo: -50 = su propio arco, +50 = arco rival.
+
+const FRICTION = -Math.log(0.28); // mismo rozamiento de suelo que usa game.js
+const GRAVITY = 13.8;
+const HALF_W = 34;
+const HALF_L = 50;
+const CONTROL_DIST = 1.3;
+
+export const DIFFICULTIES = {
+  facil: { label: 'FÁCIL', speed: 0.86, react: 0.5, error: 0.13, tackle: 0.24, keeper: 3.4, reach: 1.1 },
+  normal: { label: 'NORMAL', speed: 0.95, react: 0.32, error: 0.075, tackle: 0.38, keeper: 4.4, reach: 1.2 },
+  dificil: { label: 'DIFÍCIL', speed: 1.04, react: 0.18, error: 0.035, tackle: 0.52, keeper: 5.0, reach: 1.25 }
+};
+
+const MATES = { speed: 0.97, react: 0.28, error: 0.06, tackle: 0.4, keeper: 5.2, reach: 1.25 };
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const hyp = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const noise = () => Math.random() + Math.random() - 1;
+
+function segmentDist(p, a, b) {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const t = clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+  return Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t);
+}
+
+export class MatchAI {
+  constructor({ ball, ballVel, ballRadius, home, away, onEvent }) {
+    this.ball = ball.position;
+    this.ballVel = ballVel;
+    this.ballRadius = ballRadius;
+    this.onEvent = onEvent || (() => {});
+
+    this.home = this._makeTeam('home', -1, home, MATES);
+    this.away = this._makeTeam('away', 1, away, DIFFICULTIES.normal);
+    this.home.rival = this.away;
+    this.away.rival = this.home;
+    this.agents = [...this.home.agents, ...this.away.agents];
+    this.user = this.agents.find((a) => a.user);
+
+    this.kickoff('home');
+  }
+
+  _makeTeam(name, dir, specs, skill) {
+    const team = { name, dir, skill, agents: [] };
+    team.agents = specs.map(({ ent, role, x, u, user }) => ({
+      ent, role, team, user: !!user,
+      pos: ent.root.position,
+      vel: { x: 0, z: 0 },
+      base: { x, u },
+      noControl: 0, tackleCd: 0, stun: 0,
+      think: Math.random() * 0.4,
+      spot: null, spotTimer: Math.random() * 0.6,
+      plan: null, carryTime: 0, holdTime: 0, shotSeen: 0
+    }));
+    team.keeper = team.agents.find((a) => a.role === 'GK');
+    return team;
+  }
+
+  setDifficulty(key) {
+    this.away.skill = DIFFICULTIES[key] || DIFFICULTIES.normal;
+  }
+
+  /** Coloca a todos en su campo y entrega el saque a un equipo. */
+  kickoff(teamName) {
+    this.ball.x = 0;
+    this.ball.y = this.ballRadius;
+    this.ball.z = 0;
+    this.release();
+    for (const a of this.agents) {
+      const u = a.role === 'GK' ? a.base.u : Math.min(a.base.u, -8);
+      a.pos.x = a.base.x;
+      a.pos.z = u * a.team.dir;
+      a.vel.x = a.vel.z = 0;
+      a.noControl = a.stun = a.tackleCd = 0;
+      a.spot = null;
+    }
+    const team = this[teamName];
+    const taker = team.agents.find((a) => a.user) || team.agents.find((a) => a.role === 'MF');
+    taker.pos.x = 0;
+    taker.pos.z = -1.2 * team.dir;
+    taker.ent.root.rotation.y = team.dir > 0 ? 0 : Math.PI;
+    this.lastTeam = team;
+    this.kickoffTimer = 1.6;
+  }
+
+  /** Deja el balón sin dueño. */
+  release() {
+    this.owner = null;
+    this.receiver = null;
+    this.receiverTimer = 0;
+    this.ballVel.x = this.ballVel.y = this.ballVel.z = 0;
+    this.lastPasser = null;
+  }
+
+  // ---------- Acciones del usuario ----------
+
+  userCanKick() {
+    const d = hyp(this.user.pos, this.ball);
+    if (this.owner && this.owner !== this.user) return false;
+    return d < 2.6 && this.ball.y < 1.6;
+  }
+
+  /** Pase del usuario hacia la dirección indicada. Devuelve false si no hay receptor. */
+  userPass(dir) {
+    let best = null;
+    let bestScore = -Infinity;
+    for (const m of this.user.team.agents) {
+      if (m === this.user) continue;
+      const d = hyp(m.pos, this.ball);
+      if (d < 2 || d > 45) continue;
+      const dot = ((m.pos.x - this.ball.x) * dir.x + (m.pos.z - this.ball.z) * dir.z) / d;
+      if (dot < 0.5) continue;
+      const pass = this._evalPass(this.user, m);
+      const score = dot * 2.2 + pass.safety * 0.6 - d * 0.012 - (m.role === 'GK' ? 0.6 : 0);
+      if (score > bestScore) { bestScore = score; best = pass; }
+    }
+    if (!best) return false;
+    this._pass(this.user, best, 0.015);
+    return true;
+  }
+
+  userKicked() {
+    this._kicked(this.user);
+    this.onEvent('shot', this.user);
+  }
+
+  /** El usuario pide el balón a un compañero. */
+  callForPass() {
+    const o = this.owner;
+    if (!o || o.user || o.team !== this.user.team) return false;
+    this._pass(o, this._evalPass(o, this.user), o.team.skill.error);
+    return true;
+  }
+
+  // ---------- Bucle principal ----------
+
+  update(dt) {
+    this.kickoffTimer = Math.max(0, this.kickoffTimer - dt);
+    this.receiverTimer -= dt;
+    if (this.receiverTimer <= 0) this.receiver = null;
+    for (const a of this.agents) {
+      a.noControl = Math.max(0, a.noControl - dt);
+      a.tackleCd = Math.max(0, a.tackleCd - dt);
+      a.stun = Math.max(0, a.stun - dt);
+    }
+
+    this._updateOwner();
+    this._predictBall();
+
+    for (const team of [this.home, this.away]) this._updateTeam(team, dt);
+    this._separate();
+    if (this.owner) this._carryBall(this.owner, dt);
+  }
+
+  _setOwner(a) {
+    const changed = this.lastTeam !== a.team;
+    if (this.receiver === a) this.onEvent('passCompleted', a);
+    else if (changed) this.onEvent('turnover', a);
+    this.owner = a;
+    this.lastTeam = a.team;
+    this.receiver = null;
+    a.carryTime = 0;
+    a.holdTime = 0;
+    a.plan = null;
+    a.think = a.team.skill.react * (0.6 + Math.random() * 0.6);
+  }
+
+  _updateOwner() {
+    const o = this.owner;
+    if (o) {
+      if (o.role === 'GK' && o.holding) return;
+      if (hyp(o.pos, this.ball) > 2.4 || this.ball.y > 1.4) this.owner = null;
+    }
+
+    if (this.owner) {
+      // Entradas de los rivales cercanos
+      for (const a of this.owner.team.rival.agents) {
+        if (a.tackleCd > 0 || a.stun > 0 || hyp(a.pos, this.ball) > 1.25) continue;
+        this._tackle(a, this.owner);
+        if (!this.owner || this.owner === a) break;
+      }
+      return;
+    }
+
+    let best = null;
+    let bestD = Infinity;
+    for (const a of this.agents) {
+      if (a.noControl > 0 || a.stun > 0) continue;
+      const d = hyp(a.pos, this.ball);
+      if (a.role === 'GK' && this._inBox(a.team, this.ball)) {
+        if (d < a.team.skill.reach && this.ball.y < 2.4) { this._keeperTouch(a); return; }
+        continue;
+      }
+      if (d < CONTROL_DIST && this.ball.y < 1.0 && d < bestD) { bestD = d; best = a; }
+    }
+    if (!best) return;
+
+    const speed = Math.hypot(this.ballVel.x, this.ballVel.z);
+    if (speed > 21 && best !== this.receiver) {
+      // Demasiado fuerte para controlarlo: bloqueo
+      const ang = Math.atan2(-this.ballVel.x, -this.ballVel.z) + noise() * 1.1;
+      this.ballVel.x = Math.sin(ang) * speed * 0.28;
+      this.ballVel.z = Math.cos(ang) * speed * 0.28;
+      this.ballVel.y = 2;
+      best.noControl = 0.25;
+      this.receiver = null;
+      this.onEvent('block', best);
+      return;
+    }
+    this._setOwner(best);
+  }
+
+  _tackle(a, victim) {
+    let chance = a.user ? 0.62 : a.team.skill.tackle;
+    if (victim.user && victim.sprinting) chance += 0.1; // el balón va más suelto
+    if (victim.carryTime < 0.35) chance *= 0.4;
+    a.tackleCd = a.user ? 0.55 : 0.95;
+    if (Math.random() < chance) {
+      victim.noControl = 0.7;
+      victim.stun = victim.user ? 0 : 0.35;
+      this.onEvent('tackle', a);
+      this._setOwner(a);
+    } else if (!a.user) {
+      a.stun = 0.55; // pasó de largo
+    }
+  }
+
+  _keeperTouch(k) {
+    const speed = Math.hypot(this.ballVel.x, this.ballVel.z);
+    const onTarget = speed > 9 && Math.sign(this.ballVel.z) === -k.team.dir;
+    if (onTarget) this.onEvent('save', k);
+    if (speed > 17 && Math.random() < 0.55) {
+      // Rechace hacia un costado
+      const side = Math.sign(this.ball.x - k.pos.x) || 1;
+      this.ballVel.x = side * (7 + Math.random() * 5);
+      this.ballVel.z = k.team.dir * (3 + Math.random() * 6);
+      this.ballVel.y = 3.5;
+      k.noControl = 0.5;
+      this.receiver = null;
+      return;
+    }
+    this._setOwner(k);
+    k.holding = true;
+  }
+
+  _carryBall(o, dt) {
+    o.carryTime += dt;
+    const yaw = o.ent.root.rotation.y;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    if (o.holding) {
+      this.ball.x = o.pos.x + fx * 0.5;
+      this.ball.z = o.pos.z + fz * 0.5;
+      this.ball.y = 1.1;
+      this.ballVel.x = this.ballVel.y = this.ballVel.z = 0;
+      return;
+    }
+    const lead = o.sprinting ? 1.15 : 0.9;
+    const k = Math.min(1, dt * 14);
+    const tx = (o.pos.x + fx * lead - this.ball.x) * 10 + o.vel.x;
+    const tz = (o.pos.z + fz * lead - this.ball.z) * 10 + o.vel.z;
+    this.ballVel.x += (tx - this.ballVel.x) * k;
+    this.ballVel.z += (tz - this.ballVel.z) * k;
+  }
+
+  _predictBall() {
+    const p = { x: this.ball.x, y: this.ball.y, z: this.ball.z };
+    const v = { x: this.ballVel.x, y: this.ballVel.y, z: this.ballVel.z };
+    const h = 0.1;
+    this.path = [{ t: 0, ...p }];
+    for (let i = 1; i <= 32; i++) {
+      const grounded = p.y <= this.ballRadius + 0.02;
+      const drag = Math.pow(grounded ? 0.28 : 0.84, h);
+      p.x += v.x * h; p.z += v.z * h;
+      p.y += v.y * h - 0.5 * GRAVITY * h * h;
+      v.y -= GRAVITY * h;
+      v.x *= drag; v.z *= drag;
+      if (p.y < this.ballRadius) {
+        p.y = this.ballRadius;
+        v.y = v.y < -1.5 ? v.y * -0.52 : 0;
+      }
+      if (Math.abs(p.x) > HALF_W) { p.x = Math.sign(p.x) * HALF_W; v.x *= -0.65; }
+      if (Math.abs(p.z) > HALF_L + 1.5) { p.z = Math.sign(p.z) * (HALF_L + 1.5); v.z *= -0.65; }
+      this.path.push({ t: i * h, x: p.x, y: p.y, z: p.z });
+    }
+  }
+
+  _intercept(a) {
+    const speed = a.user ? 8.5 : 8.4 * a.team.skill.speed;
+    for (const p of this.path) {
+      if (p.y < 1.1 && hyp(a.pos, p) - 0.9 <= speed * p.t) return p;
+    }
+    const last = this.path[this.path.length - 1];
+    return { x: last.x, y: last.y, z: last.z, t: last.t + hyp(a.pos, last) / speed };
+  }
+
+  // ---------- Táctica de equipo ----------
+
+  _updateTeam(team, dt) {
+    const attacking = this.lastTeam === team;
+    const owner = this.owner;
+    const field = team.agents.filter((a) => a.role !== 'GK');
+    const bots = field.filter((a) => !a.user);
+    const jobs = new Map();
+
+    if (!owner) {
+      if (this.receiver && this.receiver.team === team && !this.receiver.user) {
+        jobs.set(this.receiver, 'chase');
+      } else if (!(this.receiver && this.receiver.team === team)) {
+        const chaser = this._pickChaser(field);
+        if (chaser) jobs.set(chaser, 'chase');
+      }
+    } else if (owner.team === team) {
+      if (!owner.user && owner.role !== 'GK') jobs.set(owner, 'carry');
+    } else if (!owner.holding && this.kickoffTimer <= 0) {
+      const order = field.slice().sort((a, b) => hyp(a.pos, this.ball) - hyp(b.pos, this.ball));
+      const userPressing = order[0].user && hyp(order[0].pos, this.ball) < 6;
+      const near = order.filter((a) => !a.user);
+      if (userPressing) jobs.set(near[0], 'cover');
+      else {
+        jobs.set(near[0], 'press');
+        if (near[1]) jobs.set(near[1], 'cover');
+      }
+    }
+
+    const markers = attacking ? null : this._assignMarks(team, bots.filter((a) => !jobs.has(a)));
+    for (const a of bots) {
+      const job = jobs.get(a);
+      if (job === 'carry') this._carry(a, dt);
+      else if (job === 'chase') this._chase(a, dt);
+      else if (job === 'press') this._press(a, dt);
+      else if (job === 'cover') this._cover(a, dt);
+      else if (attacking) this._support(a, dt);
+      else this._mark(a, markers.get(a), dt);
+    }
+    if (team.keeper) this._keeper(team.keeper, dt);
+  }
+
+  _pickChaser(field) {
+    let best = null;
+    let bestT = Infinity;
+    for (const a of field) {
+      if (a.noControl > 0.3) continue;
+      let t = this._intercept(a).t;
+      if (a === a.team.prevChaser) t -= 0.25; // evita que dos se alternen
+      if (a.user) {
+        // Si el usuario está quieto, que vaya un compañero
+        const idle = Math.hypot(a.vel.x, a.vel.z) < 0.5 && hyp(a.pos, this.ball) > 3;
+        t += idle ? 1.2 : -0.1;
+      }
+      if (t < bestT) { bestT = t; best = a; }
+    }
+    if (best && !best.user) best.team.prevChaser = best;
+    return best && best.user ? null : best;
+  }
+
+  _formation(a, attacking) {
+    const dir = a.team.dir;
+    const ballU = this.ball.z * dir;
+    const u = a.base.u * 0.75 + ballU * 0.62 + (attacking ? 7 : -5);
+    const x = a.base.x * (attacking ? 1.25 : 0.75) + this.ball.x * (attacking ? 0.2 : 0.38);
+    const maxU = a.role === 'DF' ? 12 : 43;
+    return { x: clamp(x, -31, 31), z: clamp(u, -44, maxU) * dir };
+  }
+
+  /** Desmarque: busca cerca de su puesto un sitio libre con línea de pase. */
+  _support(a, dt) {
+    a.spotTimer -= dt;
+    if (!a.spot || a.spotTimer <= 0) {
+      a.spotTimer = 0.55 + Math.random() * 0.35;
+      const base = this._formation(a, true);
+      const dir = a.team.dir;
+      let best = null;
+      let bestScore = -Infinity;
+      for (let i = 0; i < 12; i++) {
+        const p = i === 0 && a.spot ? a.spot : {
+          x: clamp(base.x + noise() * 11, -32, 32),
+          z: clamp(base.z + noise() * 11 + (a.role === 'FW' ? 3 * dir : 0), -45, 45)
+        };
+        const open = this._nearest(p, a.team.rival.agents);
+        const crowd = this._nearest(p, a.team.agents, a);
+        const toBall = hyp(p, this.ball);
+        let score = Math.min(open, 9) * 0.06 + this._laneClear(this.ball, p, a.team) * 0.3;
+        score += this._threat(p, a.team) * (a.role === 'DF' ? 0.2 : 0.9);
+        score -= Math.max(0, 8 - crowd) * 0.07 + Math.max(0, 7 - toBall) * 0.06;
+        score -= Math.max(0, toBall - 28) * 0.03 + hyp(p, base) * 0.018;
+        if (i === 0) score += 0.06;
+        if (score > bestScore) { bestScore = score; best = p; }
+      }
+      a.spot = best;
+    }
+    const d = hyp(a.pos, a.spot);
+    this._moveTo(a, a.spot, d > 9 ? 7.9 : 5.6, dt);
+  }
+
+  _assignMarks(team, free) {
+    const marks = new Map();
+    const pool = free.slice();
+    const rivals = team.rival.agents
+      .filter((r) => r.role !== 'GK' && r !== this.owner)
+      .sort((r, s) => this._threat(s.pos, team.rival) - this._threat(r.pos, team.rival));
+    for (const r of rivals) {
+      if (!pool.length) break;
+      let idx = 0;
+      pool.forEach((a, i) => { if (hyp(a.pos, r.pos) < hyp(pool[idx].pos, r.pos)) idx = i; });
+      marks.set(pool.splice(idx, 1)[0], r);
+    }
+    return marks;
+  }
+
+  _mark(a, rival, dt) {
+    const zone = this._formation(a, false);
+    let target = zone;
+    if (rival && this.kickoffTimer <= 0) {
+      // Entre el rival y el arco propio; más pegado cuanto más peligro
+      const goal = { x: 0, z: -HALF_L * a.team.dir };
+      const d = hyp(rival.pos, goal) || 1;
+      const gap = Math.min(2.2, d * 0.5);
+      const mx = rival.pos.x + ((goal.x - rival.pos.x) / d) * gap;
+      const mz = rival.pos.z + ((goal.z - rival.pos.z) / d) * gap;
+      const w = clamp(1.15 - d / 75, 0.35, 0.95);
+      target = { x: zone.x + (mx - zone.x) * w, z: zone.z + (mz - zone.z) * w };
+    }
+    this._moveTo(a, target, hyp(a.pos, target) > 6 ? 8.1 : 5.6, dt);
+  }
+
+  _press(a, dt) {
+    const o = this.owner;
+    const d = hyp(a.pos, this.ball);
+    const goalZ = -HALF_L * a.team.dir;
+    const lead = clamp(d * 0.09, 0.1, 0.8);
+    const target = { x: this.ball.x + o.vel.x * lead, z: this.ball.z + o.vel.z * lead };
+    if (d > 2.6 || a.tackleCd > 0) {
+      // Llega por el lado del arco propio para cortar el avance
+      const gd = Math.hypot(target.x, goalZ - target.z) || 1;
+      const back = a.tackleCd > 0 ? 1.7 : 1.1;
+      target.x += (-target.x / gd) * back;
+      target.z += ((goalZ - target.z) / gd) * back;
+    }
+    // Si el dueño tapa el balón con el cuerpo, lo rodea
+    if (d < 3.5 && segmentDist(o.pos, a.pos, this.ball) < 0.8 && hyp(a.pos, o.pos) < d) {
+      const ox = a.pos.x - o.pos.x;
+      const oz = a.pos.z - o.pos.z;
+      const bx = this.ball.x - o.pos.x;
+      const bz = this.ball.z - o.pos.z;
+      const side = ox * bz - oz * bx >= 0 ? 1 : -1;
+      const len = Math.hypot(ox, oz) || 1;
+      target.x = a.pos.x + side * (oz / len) * -2 + (ox / len) * 0.4;
+      target.z = a.pos.z + side * (ox / len) * 2 + (oz / len) * 0.4;
+    }
+    this._moveTo(a, target, 8.5, dt, 0.15);
+  }
+
+  _cover(a, dt) {
+    const goal = { x: 0, z: -HALF_L * a.team.dir };
+    const d = hyp(this.ball, goal) || 1;
+    const back = Math.min(7, d * 0.45);
+    this._moveTo(a, {
+      x: this.ball.x + ((goal.x - this.ball.x) / d) * back,
+      z: this.ball.z + ((goal.z - this.ball.z) / d) * back
+    }, 7.9, dt);
+  }
+
+  _chase(a, dt) {
+    this._moveTo(a, this._intercept(a), 8.5, dt, 0.1);
+  }
+
+  // ---------- Decisiones con balón ----------
+
+  _threat(p, team) {
+    const u = p.z * team.dir;
+    const c = clamp((u + HALF_L) / 100, 0, 1);
+    const d = Math.hypot(p.x, HALF_L - u);
+    return c * c * 0.5 + Math.exp(-d / 15) * 0.7;
+  }
+
+  _nearest(p, list, except) {
+    let best = 99;
+    for (const a of list) if (a !== except) best = Math.min(best, hyp(a.pos, p));
+    return best;
+  }
+
+  _laneClear(from, to, team) {
+    let min = 9;
+    for (const r of team.rival.agents) {
+      if (hyp(r.pos, from) < 1) continue;
+      min = Math.min(min, segmentDist(r.pos, from, to));
+    }
+    return clamp((min - 0.8) / 3, 0, 1);
+  }
+
+  /** Calcula fuerza, punto de encuentro y riesgo de un pase. */
+  _evalPass(from, mate) {
+    const team = from.team;
+    const start = { x: this.ball.x, z: this.ball.z };
+    const target = { x: mate.pos.x, z: mate.pos.z };
+    let d = hyp(start, target);
+    let power = 0;
+    let loft = 1;
+    let time = 0;
+    for (let i = 0; i < 2; i++) {
+      if (d < 23) {
+        power = clamp(FRICTION * d + 5.5, 9, 35);
+        time = -Math.log(1 - (FRICTION * d) / power) / FRICTION;
+        loft = 1;
+      } else {
+        loft = clamp(6.5 + (d - 23) * 0.12, 6.5, 9);
+        const air = (2 * loft) / GRAVITY;
+        power = clamp((d - 3) / air / 0.9, 12, 32);
+        time = air + 0.2;
+      }
+      target.x = clamp(mate.pos.x + mate.vel.x * time * 0.75, -33, 33);
+      target.z = clamp(mate.pos.z + mate.vel.z * time * 0.75, -48, 48);
+      d = hyp(start, target);
+    }
+
+    let margin = 2;
+    for (const r of team.rival.agents) {
+      for (let f = 0.15; f <= 1.01; f += 0.17) {
+        if (loft > 5 && f < 0.85) continue; // por alto solo se disputa la caída
+        const x = d * f;
+        const ballT = loft > 5 ? time * f : -Math.log(Math.max(0.02, 1 - (FRICTION * x) / power)) / FRICTION;
+        const px = start.x + (target.x - start.x) * f;
+        const pz = start.z + (target.z - start.z) * f;
+        const rt = Math.max(0, Math.hypot(r.pos.x - px, r.pos.z - pz) - 1.1) / 7.5;
+        margin = Math.min(margin, rt - ballT);
+      }
+    }
+    const safety = clamp((margin + 0.35) / 0.8, 0, 1) * (loft > 5 ? 0.8 : 1);
+    return { mate, target, power, loft, safety, d };
+  }
+
+  _pass(from, pass, error) {
+    const pressure = this._nearest(from.pos, from.team.rival.agents) < 2.5 ? 1.5 : 1;
+    const ang = Math.atan2(pass.target.x - this.ball.x, pass.target.z - this.ball.z) + noise() * error * pressure;
+    const power = pass.power * (1 + noise() * error);
+    this.ball.y = Math.max(this.ballRadius, Math.min(this.ball.y, 1.1));
+    this.ballVel.x = Math.sin(ang) * power;
+    this.ballVel.z = Math.cos(ang) * power;
+    this.ballVel.y = pass.loft;
+    this._kicked(from);
+    this.receiver = pass.mate;
+    this.receiverTimer = 3;
+    this.lastPasser = from;
+    this.onEvent('pass', from, pass.mate);
+  }
+
+  _kicked(a) {
+    this.owner = null;
+    this.receiver = null;
+    this.lastTeam = a.team;
+    a.noControl = 0.5;
+    a.holding = false;
+    a.spot = null;
+  }
+
+  _bestPass(a) {
+    let best = null;
+    let bestScore = -Infinity;
+    const here = this._threat(a.pos, a.team);
+    for (const m of a.team.agents) {
+      if (m === a || m.role === 'GK') continue;
+      const p = this._evalPass(a, m);
+      if (p.d < 5 || p.d > 42) continue;
+      const open = Math.min(this._nearest(p.target, a.team.rival.agents), 8) / 8;
+      let score = (this._threat(p.target, a.team) - here) * p.safety;
+      score += open * 0.1 - (1 - p.safety) * 0.4;
+      if (m === this.lastPasser) score -= 0.05;
+      if (m.user) score += 0.07; // el protagonista es el usuario
+      if (score > bestScore) { bestScore = score; best = p; }
+    }
+    return best && { ...best, score: bestScore };
+  }
+
+  _bestShot(a) {
+    const goalZ = HALF_L * a.team.dir;
+    const d = Math.hypot(a.pos.x, goalZ - a.pos.z);
+    if (d > 27) return null;
+    const angle = Math.abs(goalZ - a.pos.z) / (d || 1);
+    const keeper = a.team.rival.keeper;
+    let best = null;
+    for (const x of [-2.8, 2.8, 0]) {
+      const to = { x, z: goalZ };
+      let block = 9;
+      for (const r of a.team.rival.agents) {
+        if (r !== keeper) block = Math.min(block, segmentDist(r.pos, this.ball, to));
+      }
+      const gap = segmentDist(keeper.pos, this.ball, to);
+      const quality = clamp(1.15 - d / 29, 0, 1) * (0.35 + 0.65 * angle)
+        * clamp(block / 1.3, 0.1, 1) * clamp(0.35 + gap / 3.2, 0.35, 1);
+      if (!best || quality > best.quality) best = { x, quality, d };
+    }
+    return best;
+  }
+
+  _shoot(a, shot) {
+    const goalZ = HALF_L * a.team.dir;
+    const spread = a.team.skill.error * (0.7 + shot.d / 30);
+    const ang = Math.atan2(shot.x - this.ball.x, goalZ - this.ball.z) + noise() * spread;
+    const power = 25 + Math.random() * 4;
+    this.ballVel.x = Math.sin(ang) * power;
+    this.ballVel.z = Math.cos(ang) * power;
+    this.ballVel.y = 2.2 + Math.random() * 4.2;
+    this._kicked(a);
+    this.onEvent('shot', a);
+  }
+
+  _bestDribble(a) {
+    const dir = a.team.dir;
+    const goalAng = Math.atan2(-a.pos.x, HALF_L * dir - a.pos.z);
+    let best = null;
+    for (let i = -5; i <= 5; i++) {
+      const ang = goalAng + i * 0.36;
+      const end = { x: a.pos.x + Math.sin(ang) * 7, z: a.pos.z + Math.cos(ang) * 7 };
+      if (Math.abs(end.x) > 32.5 || Math.abs(end.z) > 48) continue;
+      let clear = 9;
+      for (const r of a.team.rival.agents) {
+        const rp = { x: r.pos.x + r.vel.x * 0.3, z: r.pos.z + r.vel.z * 0.3 };
+        clear = Math.min(clear, segmentDist(rp, a.pos, end));
+      }
+      let score = (this._threat(end, a.team) - this._threat(a.pos, a.team)) * 1.1;
+      score += clamp((clear - 1) / 4, 0, 1) * 0.16 - (clear < 1.4 ? 0.14 : 0);
+      if (a.plan && Math.abs(a.plan.ang - ang) < 0.4) score += 0.03;
+      if (!best || score > best.score) best = { ang, end, clear, score };
+    }
+    return best || { ang: goalAng, end: { x: 0, z: 0 }, clear: 0, score: -1 };
+  }
+
+  _carry(a, dt) {
+    a.think -= dt;
+    if (a.think <= 0 || !a.plan) {
+      const decideNow = a.think <= 0;
+      a.think = a.team.skill.react * (0.7 + Math.random() * 0.6);
+      const dribble = this._bestDribble(a);
+      if (decideNow) {
+        const pressure = this._nearest(a.pos, a.team.rival.agents);
+        const shot = this._bestShot(a);
+        if (shot && shot.quality > (pressure < 2.5 ? 0.24 : 0.36)) return this._shoot(a, shot);
+
+        const pass = this._bestPass(a);
+        const urge = (pressure < 3.5 ? 0.1 : 0) + Math.min(a.carryTime, 4) * 0.025;
+        if (pass && pass.safety > 0.35 && pass.score + urge > dribble.score) {
+          return this._pass(a, pass, a.team.skill.error);
+        }
+        // Acorralado cerca del arco propio: despeje
+        if (a.pos.z * a.team.dir < -26 && pressure < 2.2) {
+          this.ballVel.x = (Math.sign(a.pos.x) || 1) * (5 + Math.random() * 6);
+          this.ballVel.z = a.team.dir * 23;
+          this.ballVel.y = 8;
+          this._kicked(a);
+          this.onEvent('clear', a);
+          return undefined;
+        }
+      }
+      a.plan = dribble;
+    }
+    const goal = { x: a.pos.x + Math.sin(a.plan.ang) * 6, z: a.pos.z + Math.cos(a.plan.ang) * 6 };
+    a.sprinting = a.plan.clear > 4;
+    this._moveTo(a, goal, a.sprinting ? 7.7 : 6.5, dt);
+    return undefined;
+  }
+
+  // ---------- Porteros ----------
+
+  _inBox(team, p) {
+    return Math.abs(p.x) < 20 && p.z * team.dir < -34;
+  }
+
+  _keeper(k, dt) {
+    const dir = k.team.dir;
+    const goalZ = -HALF_L * dir;
+    if (this.owner === k) {
+      k.holdTime += dt;
+      k.ent.root.rotation.y = dir > 0 ? 0 : Math.PI;
+      k.vel.x = k.vel.z = 0;
+      if (k.holdTime > 1.1) {
+        const pass = this._bestPass(k);
+        if (pass && (pass.safety > 0.6 || k.holdTime > 3)) this._pass(k, pass, k.team.skill.error * 0.6);
+        else if (k.holdTime > 3) {
+          this.ballVel.x = noise() * 10;
+          this.ballVel.z = dir * 26;
+          this.ballVel.y = 9;
+          this._kicked(k);
+        }
+      }
+      return;
+    }
+    k.holding = false;
+
+    // ¿El balón va a cruzar la línea de gol?
+    let shot = null;
+    if (!this.owner) {
+      for (let i = 1; i < 16; i++) {
+        const p = this.path[i];
+        const q = this.path[i - 1];
+        const line = goalZ + dir * 1.6;
+        if ((q.z - line) * dir > 0 && (p.z - line) * dir <= 0) {
+          const f = (q.z - line) / (q.z - p.z || 1);
+          const x = q.x + (p.x - q.x) * f;
+          if (Math.abs(x) < 4.8) shot = { x, z: line };
+          break;
+        }
+      }
+    }
+    if (shot) {
+      k.shotSeen += dt;
+      if (k.shotSeen > k.team.skill.react * 0.55) {
+        this._moveTo(k, shot, k.team.skill.keeper, dt, 0.05, 40);
+      }
+      return;
+    }
+    k.shotSeen = 0;
+
+    // Sale a por un balón suelto si llega claramente antes que los rivales
+    if (!this.owner) {
+      const mine = this._intercept(k);
+      if (this._inBox(k.team, mine)) {
+        let rivalT = Infinity;
+        for (const r of k.team.rival.agents) rivalT = Math.min(rivalT, this._intercept(r).t);
+        if (mine.t < rivalT - 0.15) {
+          this._moveTo(k, mine, 7.5, dt, 0.1);
+          return;
+        }
+      }
+    }
+
+    // Cierra el ángulo entre el balón y el centro del arco
+    const dx = this.ball.x;
+    const dz = this.ball.z - goalZ;
+    const d = Math.hypot(dx, dz) || 1;
+    const out = clamp(d * 0.16, 1.2, 4.8);
+    this._moveTo(k, { x: clamp((dx / d) * out, -3.3, 3.3), z: goalZ + (dz / d) * out }, 5.4, dt, 0.1);
+  }
+
+  // ---------- Movimiento ----------
+
+  _moveTo(a, target, speed, dt, stop = 0.5, accel = 22) {
+    const dx = target.x - a.pos.x;
+    const dz = target.z - a.pos.z;
+    const d = Math.hypot(dx, dz);
+    let max = a.role === 'GK' ? speed : speed * a.team.skill.speed;
+    if (a.stun > 0) max *= 0.25;
+    // Frena al llegar para no oscilar sobre el objetivo
+    const want = d > stop ? Math.min(max, (d - stop) * 5 + 0.4) : 0;
+    const vx = d > 0 ? (dx / d) * want : 0;
+    const vz = d > 0 ? (dz / d) * want : 0;
+    const ex = vx - a.vel.x;
+    const ez = vz - a.vel.z;
+    const e = Math.hypot(ex, ez);
+    const k = e > accel * dt ? (accel * dt) / e : 1;
+    a.vel.x += ex * k;
+    a.vel.z += ez * k;
+    a.pos.x = clamp(a.pos.x + a.vel.x * dt, -HALF_W, HALF_W);
+    a.pos.z = clamp(a.pos.z + a.vel.z * dt, -HALF_L - 1, HALF_L + 1);
+
+    const v = Math.hypot(a.vel.x, a.vel.z);
+    const lookAtBall = a.role === 'GK' || v < 0.8;
+    const yaw = lookAtBall
+      ? Math.atan2(this.ball.x - a.pos.x, this.ball.z - a.pos.z)
+      : Math.atan2(a.vel.x, a.vel.z);
+    const rot = a.ent.root.rotation;
+    const diff = Math.atan2(Math.sin(yaw - rot.y), Math.cos(yaw - rot.y));
+    if (this.owner !== a || !lookAtBall) rot.y += diff * Math.min(1, dt * 11);
+  }
+
+  _separate() {
+    const list = this.agents;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i];
+        const b = list[j];
+        const d = hyp(a.pos, b.pos);
+        if (d >= 0.95) continue;
+        const nx = d > 0.01 ? (a.pos.x - b.pos.x) / d : 1;
+        const nz = d > 0.01 ? (a.pos.z - b.pos.z) / d : 0;
+        const push = 0.95 - d;
+        // Al usuario no se le empuja: se aparta el otro
+        const wa = a.user ? 0 : b.user ? 1 : 0.5;
+        a.pos.x += nx * push * wa;
+        a.pos.z += nz * push * wa;
+        b.pos.x -= nx * push * (1 - wa);
+        b.pos.z -= nz * push * (1 - wa);
+      }
+    }
+  }
+}

@@ -7,6 +7,7 @@ export class TouchControls {
     this.onPass = null;
     this.onShoot = null;
     this.onResetBall = null;
+    this.onLevel = null;
 
     this._initJoystick('padMove', 'stickMove', 42, (vec) => {
       this.move.x = vec.x;
@@ -107,6 +108,7 @@ export class TouchControls {
 
     bindTap(btnPass, () => this.onPass && this.onPass());
     bindTap(btnShoot, () => this.onShoot && this.onShoot());
+    bindTap(document.getElementById('btnLevel'), () => this.onLevel && this.onLevel());
     bindTap(btnResetBall, () => this.onResetBall && this.onResetBall());
 
     if (btnSprint) {
