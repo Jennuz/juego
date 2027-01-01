@@ -1,4 +1,4 @@
-const CACHE_NAME = 'football-match-v0.4.0';
+const CACHE_NAME = 'football-match-v0.5.0';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,8 @@ const ASSETS = [
   './js/ai.js',
   './js/controls.js',
   './js/game.js',
-  './js/main.js'
+  './js/main.js',
+  './js/stadium.js'
 ];
 
 self.addEventListener('install', (event) => {
