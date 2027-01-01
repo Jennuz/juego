@@ -1,0 +1,5 @@
+Cuerpo, piel, pelo, ropa y calzado de los futbolistas: derivados de MakeHuman
+(http://www.makehumancommunity.org), publicados bajo CC0 1.0 (dominio público) por
+Data Collection AB, Joel Palmius y Jonas Hauquier.
+https://creativecommons.org/publicdomain/zero/1.0/
+Datos obtenidos del paquete de npm "ara3d-data" 1.4.0. Conversión: tools/make-players.mjs

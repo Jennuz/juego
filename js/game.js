@@ -5,6 +5,7 @@ import { GameAudio } from './audio.js';
 import { Match } from './match.js';
 import { Replay } from './replay.js';
 import { recolor } from './teams.js';
+import { PlayerFactory } from './players.js';
 
 export const MODEL_URLS = {
   home: new URL('../assets/team-home.glb', import.meta.url).href,
@@ -108,6 +109,10 @@ export class FootballGame {
 
   async _paintRival() {
     const team = this.rival;
+    if (team && this.factory && this.factory.detail && team !== this.kitShown) {
+      this.kitShown = team;
+      this.factory.paintAway(team.kit);
+    }
     const mats = [...this.opponents, this.keeper].map((e) => e.skin).filter(Boolean);
     if (!team || !mats.length) return; // se pinta al terminar de cargar los modelos
     try {
@@ -406,10 +411,6 @@ export class FootballGame {
     const clone = container.instantiateModelsToScene((n) => `${entity.name}_${n}`, true);
     const modelRoot = clone.rootNodes[0];
 
-    // Oculta placeholder geométrico y conserva el anillo inferior
-    entity.placeholder.setEnabled(false);
-    entity.usingGlb = true;
-
     // Nodo intermedio para inclinar el cuerpo sin tocar la orientación propia del modelo
     const pivot = new BABYLON.TransformNode(`${entity.name}_pivot`, this.scene);
     pivot.parent = entity.root;
@@ -431,14 +432,9 @@ export class FootballGame {
     // Escala relativa: el nodo raíz glTF trae un eje invertido que hay que conservar
     modelRoot.scaling.scaleInPlace(scale);
 
-    entity.glbPivot = pivot;
-    entity.animator = new RobotAnimator(modelRoot, pivot, longLegs);
     const skin = modelRoot.getChildMeshes(false).find((m) => m.material && m.material.albedoTexture);
     entity.skin = skin ? skin.material : null;
-
-    modelRoot.getChildMeshes(false).forEach((m) => {
-      this.shadowGenerator.addShadowCaster(m);
-    });
+    return { pivot, meshes: modelRoot.getChildMeshes(false), animator: new RobotAnimator(modelRoot, pivot, longLegs) };
   }
 
   _animate(dt) {
@@ -447,9 +443,17 @@ export class FootballGame {
     for (const a of this.ai.agents) {
       const anim = a.ent.animator;
       if (!anim) continue;
+      const speed = Math.hypot(a.vel.x, a.vel.z);
+      const yaw = a.ent.root.rotation.y;
+      const forward = speed > 0.3 ? (a.vel.x * Math.sin(yaw) + a.vel.z * Math.cos(yaw)) / speed : 1;
+      const spin = yaw - (a.ent.lastYaw ?? yaw);
+      const turn = Math.atan2(Math.sin(spin), Math.cos(spin));
+      a.ent.lastYaw = yaw;
       const won = party && (a.team.name === 'home') === this.match.scoredHome;
       anim.update(dt, {
-        speed: Math.hypot(a.vel.x, a.vel.z),
+        speed,
+        forward,
+        turn: dt > 0 ? turn / dt / 5 : 0,
         sliding: a.sliding > 0,
         diveSide: party ? 0 : a.diveSide,
         holding: !!a.holding,
@@ -460,33 +464,63 @@ export class FootballGame {
     }
   }
 
-  async loadTeamModels() {
-
-    const loadTeam = async (url, entities, label) => {
-      try {
-        const { rootUrl, fileName } = this._splitUrl(url);
-        const container = await BABYLON.SceneLoader.LoadAssetContainerAsync(rootUrl, fileName, this.scene);
-        entities.forEach((ent) => this._attachContainerToEntity(container, ent, label === 'LOCAL'));
-        return true;
-      } catch (err) {
-        console.warn(`No se pudo cargar modelo ${label} (archivo o red):`, err);
-        return false;
-      }
-    };
-
-    const [okHome, okAway] = await Promise.all([
-      loadTeam(MODEL_URLS.home, [this.playerEntity, ...this.teammates, this.homeKeeper], 'LOCAL'),
-      loadTeam(MODEL_URLS.away, [...this.opponents, this.keeper], 'RIVAL')
-    ]);
-
-    this._paintRival();
-    if (okHome && okAway) {
-      this.modelsReady = true;
-    } else if (okHome || okAway) {
-      this._setHint('CARGADO UN EQUIPO 3D · EL OTRO USA PROVISIONAL');
-    } else {
-      this._setHint('MODELOS 3D NO DISPONIBLES');
+  /** Cambia el aspecto de los jugadores: 'futbolistas' o 'robots'. */
+  async setLook(look) {
+    this.playerLook = look;
+    this.models = this.models || {};
+    try {
+      if (!this.models[look]) this.models[look] = look === 'robots' ? this._loadRobots() : this._loadPlayers();
+      const list = await this.models[look];
+      if (this.playerLook === look) this._wear(list);
+    } catch (err) {
+      console.warn(`No se pudieron cargar los ${look}:`, err);
+      delete this.models[look];
+      if (this.playerLook !== look) return;
+      if (look !== 'robots') await this.setLook('robots');
+      else this._setHint('MODELOS 3D NO DISPONIBLES');
     }
+  }
+
+  _wear(list) {
+    this.replay.clear();
+    this.everyone.forEach((ent, i) => {
+      if (ent.model === list[i]) return;
+      if (ent.model) {
+        ent.model.pivot.setEnabled(false);
+        ent.model.meshes.forEach((m) => this.shadowGenerator.removeShadowCaster(m));
+      }
+      ent.model = list[i];
+      ent.model.pivot.setEnabled(true);
+      ent.model.meshes.forEach((m) => this.shadowGenerator.addShadowCaster(m));
+      ent.placeholder.setEnabled(false);
+      ent.usingGlb = true;
+      ent.glbPivot = ent.model.pivot;
+      ent.animator = ent.model.animator;
+    });
+    this.modelsReady = true;
+    this._paintRival();
+  }
+
+  async _loadPlayers() {
+    const factory = new PlayerFactory(this.scene);
+    await factory.load();
+    this.factory = factory;
+    const list = this.everyone.map((ent, i) => factory.create(ent.name, i, ent.root));
+    factory.paintHome();
+    return list;
+  }
+
+  async _loadRobots() {
+    const team = async (url, entities, longLegs) => {
+      const { rootUrl, fileName } = this._splitUrl(url);
+      const container = await BABYLON.SceneLoader.LoadAssetContainerAsync(rootUrl, fileName, this.scene);
+      return entities.map((ent) => this._attachContainerToEntity(container, ent, longLegs));
+    };
+    const [home, away] = await Promise.all([
+      team(MODEL_URLS.home, this.everyone.slice(0, 6), true),
+      team(MODEL_URLS.away, this.everyone.slice(6), false)
+    ]);
+    return [...home, ...away];
   }
 
   _buildBall() {

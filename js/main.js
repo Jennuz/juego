@@ -17,8 +17,6 @@ window.addEventListener('DOMContentLoaded', () => {
     }, 450);
   }
 
-  game.loadTeamModels();
-
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }

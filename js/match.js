@@ -31,6 +31,14 @@ export class Match {
     if (!CAMERAS[this.camera]) this.camera = 'media';
 
     this.cup = new Cup();
+    this.look = load('fm-look', 'futbolistas') === 'robots' ? 'robots' : 'futbolistas';
+    this.game.setLook(this.look);
+    this._bind('optLook', () => {
+      this.look = this.look === 'robots' ? 'futbolistas' : 'robots';
+      save('fm-look', this.look);
+      this.game.setLook(this.look);
+      this._options();
+    });
     this.mode = 'friendly';
     this.rival = teamById(load('fm-rival', 'voltios'));
 
@@ -94,6 +102,7 @@ export class Match {
 
   _options() {
     $('optLevel').textContent = `NIVEL: ${DIFFICULTIES[this.level].label}`;
+    $('optLook').textContent = `JUGADORES: ${this.look.toUpperCase()}`;
     $('optRival').textContent = `RIVAL: ${this.rival.name} · ${this.rival.tag}`;
     $('optLength').textContent = `DURACIÓN: ${this.length} MIN`;
     $('optCamera').textContent = `CÁMARA: ${CAMERAS[this.camera]}`;
@@ -138,6 +147,7 @@ export class Match {
     $('overlay').classList.toggle('stats', !!stats);
     $('optCamera').hidden = $('optSound').hidden = cup || this.state === 'over';
     $('btnCup').hidden = !menu;
+    $('optLook').hidden = !menu;
     $('btnCup').textContent = this.cup.active ? `TORNEO · ${this.cup.roundName}` : 'TORNEO';
     $('btnNewCup').hidden = !(cup && this.cup.active);
     $('optRival').hidden = !(menu || (this.state === 'over' && this.mode === 'friendly'));
@@ -192,7 +202,7 @@ export class Match {
     const [w, d, l] = this._record();
     const played = w + d + l;
     const cups = Number(load('fm-trophies', 0)) || 0;
-    const record = played ? `HISTORIAL · ${w} G · ${d} E · ${l} P` : 'ROBOTS · 6 CONTRA 6';
+    const record = played ? `HISTORIAL · ${w} G · ${d} E · ${l} P` : 'FÚTBOL 6 CONTRA 6';
     this._show('FOOTBALL MATCH', cups ? `🏆 ${cups} · ${record}` : record, 'AMISTOSO', false);
   }
 
