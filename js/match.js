@@ -95,6 +95,14 @@ export class Match {
       this.game.setLook(this.look);
       this._options();
     });
+    this.cool = load('fm-cool', '0') === '1';
+    this.game.setCool(this.cool);
+    this._bind('optCool', () => {
+      this.cool = !this.cool;
+      save('fm-cool', this.cool ? '1' : '0');
+      this.game.setCool(this.cool);
+      this._options();
+    });
     this.buttons = load('fm-buttons', 'suaves');
     if (!BUTTONS[this.buttons]) this.buttons = 'suaves';
     this._bind('optButtons', () => {
@@ -180,6 +188,7 @@ export class Match {
     $('optLevel').textContent = `NIVEL: ${DIFFICULTIES[this.level].label}`;
     document.body.dataset.buttons = this.buttons;
     $('optButtons').textContent = `BOTONES: ${BUTTONS[this.buttons]}`;
+    $('optCool').textContent = `MODO FRESCO: ${this.cool ? 'SÍ' : 'NO'}`;
     $('optVoice').textContent = `RELATOR CON VOZ: ${!this.voice ? 'NO' : this.sound ? 'SÍ' : 'SÍ (FALTA SONIDO)'}`;
     this.game.comment.voice = this.voice;
     $('optOffside').textContent = `FUERA DE JUEGO: ${this.offside ? 'SÍ' : 'NO'}`;
@@ -250,7 +259,7 @@ export class Match {
     this.changing = true;
     $('overlay').classList.add('changing');
     $('overlayTitle').textContent = 'CAMBIOS';
-    for (const id of ['optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound', 'optTime', 'optLook', 'optLength']) $(id).hidden = true;
+    for (const id of ['optCool', 'optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound', 'optTime', 'optLook', 'optLength']) $(id).hidden = true;
     $('bench').innerHTML = this.bench.html(this.game.ai.home);
   }
 
@@ -274,7 +283,7 @@ export class Match {
     for (const id of ['overlayStats', 'league', 'bracket', 'club', 'confetti']) $(id).innerHTML = '';
     $('btnSubs').hidden = true;
     for (const id of ['btnCup', 'btnLeague', 'btnClub', 'btnNewCup', 'btnQuit', 'btnCenter', 'optRival', 'optLevel', 'optSettings', 'optKit']) $(id).hidden = true;
-    for (const id of ['optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound']) $(id).hidden = false;
+    for (const id of ['optCool', 'optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound']) $(id).hidden = false;
     $('optTime').hidden = $('optLook').hidden = this.state !== 'menu';
     $('optLength').hidden = this.state === 'paused' || this.state === 'half';
     $('overlay').classList.remove('cup', 'stats');
@@ -304,7 +313,7 @@ export class Match {
     $('btnClub').hidden = !menu;
     $('btnClub').classList.toggle('ready', this.club.canBuy);
     $('optKit').hidden = !club;
-    for (const id of ['optTime', 'optLook', 'optLength', 'optCamera', 'optSound', 'optButtons', 'optOffside', 'optVoice']) $(id).hidden = true;
+    for (const id of ['optTime', 'optLook', 'optLength', 'optCamera', 'optSound', 'optButtons', 'optOffside', 'optVoice', 'optCool']) $(id).hidden = true;
     const live = (this.state === 'paused' && this.half !== 4) || this.state === 'half';
     const left = this.game.ai.home.subs.length - this.bench.plan.size;
     $('btnSubs').hidden = !live || (!left && !this.bench.plan.size);

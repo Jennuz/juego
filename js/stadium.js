@@ -3,6 +3,7 @@
 
 import { Benches, Flags, banners, crowdMotion } from './fans.js';
 
+const BACK = -1; // el público mira hacia +z en su propio eje: la espalda queda en -z
 const ROWS_LOW = 10;
 const ROWS_UP = 9;
 const ROW_DEPTH = 0.9;
@@ -596,7 +597,7 @@ export class Stadium {
   }
 
   _crowd() {
-    // Persona sentada: torso y cabeza (24 triángulos)
+    // Persona sentada: torso y cabeza, sin la espalda ni la base, que nunca se ven (16 triángulos)
     const person = () => {
       const torso = BABYLON.MeshBuilder.CreateBox('p', { width: 0.46, height: 0.62, depth: 0.3 }, this.scene);
       torso.position.y = 0.42;
@@ -608,6 +609,13 @@ export class Stadium {
         for (let i = 0; i < n; i++) data.set(c, i * 4);
         m.setVerticesData('color', data);
       };
+      for (const m of [torso, head]) {
+        const nor = m.getVerticesData('normal');
+        m.setIndices(m.getIndices().filter((v, i, all) => {
+          const first = all[i - (i % 3)] * 3;
+          return nor[first + 1] > -0.5 && nor[first + 2] * BACK < 0.5;
+        }));
+      }
       paint(torso, [1, 1, 1, 1]);
       paint(head, [1, 0.8, 0.66, 1]);
       return BABYLON.Mesh.MergeMeshes([torso, head], true, true);
