@@ -4,8 +4,113 @@ const V3 = (x, y, z) => new BABYLON.Vector3(x, y, z);
 const C3 = (hex) => BABYLON.Color3.FromHexString(hex);
 const AWAY_Z = -30; // detrás de esta línea está la hinchada visitante
 
-/** Mueve a cada persona en la tarjeta gráfica, sin costo para el procesador. */
-export function crowdMotion(material) {
+// Partes del cuerpo de un espectador. Van en la opacidad de cada vértice, que nadie más usa.
+const PART = { shirt: 1, skin: 0.8, hair: 0.6, legs: 0.4 };
+const FALLBACK = { shirt: [1, 1, 1], skin: [1, 0.8, 0.66], hair: [0.25, 0.2, 0.18], legs: [0.3, 0.32, 0.4] };
+
+/**
+ * Espectador sentado, mirando a +z. Solo lleva las caras que se ven desde la cancha.
+ * pose: 0 manos en las rodillas, 1 de brazos cruzados, 2 con la bufanda en alto. simple: versión para teléfono.
+ */
+export function fanShape(pose, simple) {
+  const data = Object.assign(new BABYLON.VertexData(), { positions: [], normals: [], indices: [], colors: [] });
+  const quad = (a, b, c, d, part) => {
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const l = Math.hypot(...n) || 1;
+    if (n[2] / l < (simple ? 0.05 : -0.1) && n[1] / l < 0.75) return; // espalda y base
+    const at = data.positions.length / 3;
+    for (const p of [a, b, c, d]) {
+      data.positions.push(...p);
+      data.normals.push(n[0] / l, n[1] / l, n[2] / l);
+      data.colors.push(...FALLBACK[part], PART[part]);
+    }
+    data.indices.push(at, at + 2, at + 1, at, at + 3, at + 2);
+  };
+  /** Tubo de anillos [x, y, z, ancho, fondo]: la forma de casi todo el cuerpo. */
+  const tube = (rings, sides, part, turn = 0) => {
+    const at = ([x, y, z, w, d], i) => {
+      const a = turn + (i / sides) * Math.PI * 2;
+      return [x + Math.cos(a) * w, y, z + Math.sin(a) * d];
+    };
+    for (let r = 0; r + 1 < rings.length; r++) {
+      for (let i = 0; i < sides; i++) quad(at(rings[r], i + 1), at(rings[r], i), at(rings[r + 1], i), at(rings[r + 1], i + 1), part);
+    }
+  };
+  /** Brazo o pierna: caja delgada entre dos puntos. */
+  const limb = (a, b, r, part) => {
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const flat = Math.abs(d[2]) > Math.abs(d[1]);
+    const o = flat ? [[r, 0, 0], [0, r, 0], [-r, 0, 0]] : [[r, 0, 0], [0, 0, r], [-r, 0, 0]];
+    for (let i = 0; i < 2; i++) {
+      const p = o[i];
+      const q = o[i + 1];
+      const add = (m, k) => [m[0] + k[0], m[1] + k[1], m[2] + k[2]];
+      const f = [add(a, p), add(a, q), add(b, q), add(b, p)];
+      // Siempre con la cara hacia afuera
+      const u = [f[1][0] - f[0][0], f[1][1] - f[0][1], f[1][2] - f[0][2]];
+      const v = [f[3][0] - f[0][0], f[3][1] - f[0][1], f[3][2] - f[0][2]];
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const out = [p[0] + q[0], p[1] + q[1], p[2] + q[2]];
+      if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0) f.reverse();
+      quad(...f, part);
+    }
+  };
+  const lean = pose === 1 ? 0.07 : 0;
+  if (simple) {
+    // Torso con hombros, cabeza, pelo, brazos y piernas: cerca de 20 triángulos
+    const Q = Math.PI / 4; // de frente
+    tube([[0, 0.14, 0, 0.23, 0.16], [0, 0.56, lean, 0.3, 0.17], [0, 0.72, lean, 0.11, 0.08]], 4, 'shirt', Q);
+    tube([[0, 0.72, lean, 0.13, 0.13], [0, 0.91, lean, 0.155, 0.16]], 4, 'skin', Q);
+    tube([[0, 0.89, lean, 0.18, 0.185], [0, 1.03, lean - 0.02, 0.1, 0.1]], 4, 'hair', Q);
+    quad([-0.2, 0.15, 0.1], [0.2, 0.15, 0.1], [0.2, 0.1, 0.46], [-0.2, 0.1, 0.46], 'legs');
+    if (pose === 1) quad([-0.26, 0.36, 0.2], [0.26, 0.36, 0.2], [0.24, 0.46, 0.2], [-0.24, 0.46, 0.2], 'skin');
+    else for (const s of [-1, 1]) {
+      const [y0, y1, x0, x1] = pose === 2 ? [0.5, 1.12, 0.2, 0.33] : [0.16, 0.56, 0.16, 0.26];
+      quad([s * x0 - 0.045, y0, 0.14], [s * x0 + 0.045, y0, 0.14], [s * x1 + 0.045, y1, 0.1], [s * x1 - 0.045, y1, 0.1], 'skin');
+    }
+    return data;
+  }
+  const F = Math.PI / 10; // una cara queda de frente
+  tube([[0, 0.1, 0, 0.16, 0.12], [0, 0.58, lean, 0.235, 0.13], [0, 0.69, lean, 0.13, 0.09]], 5, 'shirt', F);
+  tube([[0, 0.72, lean + 0.01, 0.055, 0.06], [0, 0.79, lean + 0.02, 0.09, 0.1], [0, 0.9, lean + 0.01, 0.105, 0.115]], 5, 'skin', F);
+  tube([[0, 0.89, lean - 0.01, 0.118, 0.125], [0, 0.98, lean - 0.01, 0.1, 0.11], [0, 1.03, lean - 0.02, 0.02, 0.02]], 5, 'hair', F);
+  for (const s of [-1, 1]) {
+    limb([s * 0.1, 0.15, 0.06], [s * 0.13, 0.17, 0.46], 0.085, 'legs');
+    if (pose === 0) {
+      limb([s * 0.24, 0.62, 0], [s * 0.27, 0.36, 0.12], 0.055, 'shirt');
+      limb([s * 0.27, 0.36, 0.12], [s * 0.14, 0.25, 0.4], 0.042, 'skin');
+    } else if (pose === 1) {
+      limb([s * 0.24, 0.62, lean], [s * 0.27, 0.42, 0.14], 0.055, 'shirt');
+      limb([s * 0.27, 0.42, 0.16], [-s * 0.1, 0.46 + s * 0.02, 0.24], 0.045, 'shirt');
+    } else {
+      limb([s * 0.22, 0.62, 0], [s * 0.33, 0.84, 0.05], 0.055, 'shirt');
+      limb([s * 0.33, 0.84, 0.05], [s * 0.36, 1.12, 0.05], 0.042, 'skin');
+    }
+  }
+  if (pose === 2) quad([-0.42, 1.07, 0.08], [0.42, 1.07, 0.08], [0.42, 1.2, 0.08], [-0.42, 1.2, 0.08], 'shirt');
+  return data;
+}
+
+/** Cada espectador con su propio tono de piel, de pelo y de pantalón: lo elige la tarjeta gráfica por su asiento. */
+const PEOPLE = `
+  #if defined(VERTEXCOLOR)
+  if (color.a < 0.9) {
+    vec2 spot = floor(finalWorld[3].xz * 4.0);
+    float pick = fract(sin(dot(spot, vec2(39.346, 11.135))) * 24634.6345);
+    vec3 tone = color.a > 0.7
+      ? (pick < 0.45 ? vec3(0.93, 0.70, 0.56) : pick < 0.8 ? vec3(0.76, 0.52, 0.38) : vec3(0.42, 0.27, 0.19))
+      : color.a > 0.5
+      ? (pick < 0.4 ? vec3(0.07, 0.05, 0.045) : pick < 0.68 ? vec3(0.22, 0.13, 0.08) : pick < 0.8 ? vec3(0.55, 0.40, 0.2) : pick < 0.9 ? vec3(0.62) : vColor.rgb / max(vec3(0.05), color.rgb))
+      : (pick < 0.5 ? vec3(0.10, 0.13, 0.22) : pick < 0.8 ? vec3(0.09) : vec3(0.42, 0.37, 0.28));
+    vColor = vec4(tone, 1.0);
+  } else vColor.a = 1.0;
+  #endif
+`;
+
+/** Mueve a cada persona en la tarjeta gráfica, sin costo para el procesador. move false: solo los tonos de cada uno. */
+export function crowdMotion(material, move = true) {
   if (!BABYLON.MaterialPluginBase) return null;
   const fx = { phase: 0, home: 0, away: 0, wave: 99 };
   class Plugin extends BABYLON.MaterialPluginBase {
@@ -27,7 +132,10 @@ export function crowdMotion(material) {
     bindForSubMesh(ubo) { ubo.updateFloat4('crowdFx', fx.phase, fx.home, fx.away, fx.wave); }
 
     getCustomCode(type) {
-      return type !== 'vertex' ? null : {
+      if (type !== 'vertex') return null;
+      if (!move) return { CUSTOM_VERTEX_MAIN_END: PEOPLE };
+      return {
+        CUSTOM_VERTEX_MAIN_END: PEOPLE,
         CUSTOM_VERTEX_UPDATE_WORLDPOS: `
           vec3 seat = finalWorld[3].xyz;
           float who = fract(sin(dot(floor(seat.xz * 4.0), vec2(12.9898, 78.233))) * 43758.5453);

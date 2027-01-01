@@ -736,6 +736,10 @@ export class PlayerAnimator {
       const k = w.sign;
       if (this.signKind === 'whistle') {
         to('armR', [-52, 0, 10], k); to('foreR', [-112, 30, 0], k); to('armL', [4, 0, 12], k);
+      } else if (this.signKind === 'ask') {
+        // Un compañero pide el balón: brazo arriba, agitándolo
+        const beat = Math.sin(this.time * 8) * 11;
+        to('armR', [-158, 0, -16 + beat], k); to('foreR', [-12, 0, beat * 0.7], k); to('handR', [0, 0, 0], k);
       } else if (this.signKind === 'point') {
         to('armR', [-88, 0, -10], k); to('foreR', [-4, 0, 0], k); to('armL', [2, 0, 10], k);
       } else {

@@ -19,13 +19,16 @@ const TIPS = [
   'EFECTO: MUEVE EL JOYSTICK A UN LADO JUSTO DESPUÉS DEL TIRO',
   'PICADA: TOQUE CORTO DE TIRO SI SALE EL PORTERO',
   'OJO: BARRERSE POR DETRÁS ES FALTA Y TARJETA',
-  'EL FUERA DE JUEGO SE PUEDE APAGAR EN AJUSTES'
+  'EL FUERA DE JUEGO SE PUEDE APAGAR EN AJUSTES',
+  'CON LA CÁMARA LATERAL ATACAS HACIA LA DERECHA',
+  'SI UN COMPAÑERO LEVANTA LA MANO, ESTÁ LIBRE',
+  'CÓRNER: TIRO VA AL PRIMER PALO Y SPRINT AL SEGUNDO'
 ];
 const CARDS = { yellow: 'AMARILLA', red: 'ROJA DIRECTA', second: 'SEGUNDA AMARILLA' };
 const CUP_TIMES = ['dia', 'tarde', 'noche']; // la final siempre es de noche
 const INTRO_TIME = 6;
 const STRENGTH = { facil: 0, normal: 1, dificil: 2 };
-const CAMERAS = { cerca: 'CERCA', media: 'AMPLIA', lejos: 'MUY AMPLIA' };
+const CAMERAS = { tv: 'LATERAL', 'tv-lejos': 'LATERAL AMPLIA', 'tv-cerca': 'LATERAL CERCA', media: 'DE ATRÁS', lejos: 'DE ATRÁS AMPLIA', cerca: 'DE ATRÁS CERCA' };
 
 const VERSIONS = { telefono: 'TELÉFONO', pc: 'PC' };
 
@@ -48,8 +51,8 @@ export class Match {
     this.length = Number(load('fm-length', 4));
     if (!LENGTHS.includes(this.length)) this.length = 4;
     this.sound = load('fm-sound', '0') === '1';
-    this.camera = load('fm-camera', 'media');
-    if (!CAMERAS[this.camera]) this.camera = 'media';
+    this.camera = load('fm-view', 'tv');
+    if (!CAMERAS[this.camera]) this.camera = 'tv';
 
     this.cup = new Cup();
     this.league = new League();
@@ -63,6 +66,7 @@ export class Match {
       const d = el.dataset;
       if (d.tab) { c.tab = d.tab; c.pick = null; c.note = ''; }
       if (d.id) c.tap(Number(d.id));
+      if (d.best) c.best();
       if (d.sell) c.sell();
       if (d.buy) c.buy(Number(d.buy));
       this.openCareer();
@@ -167,7 +171,7 @@ export class Match {
     this._bind('optCamera', () => {
       const keys = Object.keys(CAMERAS);
       this.camera = keys[(keys.indexOf(this.camera) + 1) % keys.length];
-      save('fm-camera', this.camera);
+      save('fm-view', this.camera);
       this._options();
     });
     this._bind('optSound', () => {

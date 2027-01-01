@@ -15,6 +15,7 @@ export class TouchControls {
     this.onPassEnd = null; // al soltarlo
     this.onShoot = null; // al apretar TIRO
     this.onShootEnd = null; // al soltarlo
+    this.onSprint = null; // al apretar SPRINT; si devuelve true, ya se usó para otra cosa
 
     this._initJoystick('padMove', 'stickMove', 42, (vec) => {
       this.move.x = vec.x;
@@ -169,8 +170,11 @@ export class TouchControls {
         e.preventDefault();
         held.add(e.code);
         apply();
-      } else if (e.code.startsWith('Shift')) { this.sprintKey = true; this._syncSprint(); }
-      else if (e.repeat) return;
+      } else if (e.code.startsWith('Shift')) {
+        if (!e.repeat && this.onSprint && this.onSprint()) return;
+        this.sprintKey = true;
+        this._syncSprint();
+      } else if (e.repeat) return;
       else if (e.code === 'KeyJ' || e.code === 'KeyZ') this.onPass && this.onPass();
       else if (e.code === 'KeyL' || e.code === 'KeyC') this.onSkill && this.onSkill({ x: 0, y: 0 });
       else if (e.code === 'KeyK' || e.code === 'KeyX' || e.code === 'Space') {
@@ -218,6 +222,7 @@ export class TouchControls {
     let wasLocked = false;
     this._track(btn, {
       down: () => {
+        if (this.onSprint && this.onSprint()) { since = -1e9; return; }
         since = performance.now();
         wasLocked = this.sprintLock;
         this.sprintLock = false;

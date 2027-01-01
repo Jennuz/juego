@@ -18,6 +18,13 @@ export const MODEL_URLS = {
 };
 
 // Altura, distancia detrás de la jugada y cuánto mira hacia adelante
+// Cámaras laterales: a qué distancia del juego y a qué altura. Atacas siempre hacia la derecha.
+const SIDE_VIEWS = {
+  'tv-cerca': { height: 13, back: 23 },
+  tv: { height: 16, back: 29 },
+  'tv-lejos': { height: 18.5, back: 35 }
+};
+const SIDE_MAX = 47; // más atrás se metería en la tribuna alta
 const CAMERA_VIEWS = {
   cerca: { height: 10.8, back: 18.5, ahead: 7, maxZ: 65.5 },
   media: { height: 15, back: 24, ahead: 8, maxZ: 71 },
@@ -91,6 +98,7 @@ export class FootballGame {
     this.penAim = 0;
     this.controls.onShoot = () => this.shootDown();
     this.controls.onShootEnd = () => this.shootUp();
+    this.controls.onSprint = () => this.pressFarPost();
     this.controls.onSkill = (flick) => this.pressSkill(flick);
     this.charge = null;
     this.powerEl = document.getElementById('power');
@@ -669,6 +677,7 @@ export class FootballGame {
         diveSide: party ? 0 : a.diveSide,
         shove: a.shove || 0,
         holding: !!a.holding,
+        sign: a.asks && !party && !a.sliding ? 'ask' : null,
         overhead: !!this.ai.restart && this.ai.restart.type === 'throw' && this.ai.restart.taker === a,
         celebrating: won,
         sad: party && !won
@@ -894,10 +903,30 @@ export class FootballGame {
     if (this.ai.userSkill(dir)) this.cancelCharge();
   }
 
+  /** ¿El usuario puede centrar en este saque? 'centro': solo centros; 'tiro': además puede tirar al arco. */
+  _crossSpot() {
+    const r = this.ai.restart;
+    if (this.demo || !r || r.taker !== this.ai.user) return '';
+    if (r.type === 'corner') return 'centro';
+    if (r.type !== 'freekick') return '';
+    const deep = HALF_L + r.z;
+    const d = Math.hypot(r.x, deep);
+    return d > 42 || d < 14 ? '' : deep / d < 0.62 ? 'centro' : 'tiro';
+  }
+
+  /** SPRINT en un córner o tiro libre: centro al segundo palo. Devuelve si lo usó. */
+  pressFarPost() {
+    if (this.match.state !== 'play' || this.ai.out || !this._crossSpot()) return false;
+    this.cancelCharge();
+    this.ai.postCross(this.ai.user, 'segundo', 0.03);
+    return true;
+  }
+
   /** Empieza a cargar el tiro (o hace lo que toque si no tienes el balón). */
   shootDown() {
     if (this.match.state !== 'play') return;
     const r = this.ai.restart;
+    if (this._crossSpot() === 'centro') { this.ai.postCross(this.ai.user, 'primer', 0.03); return; }
     if ((r && !KICKABLE.includes(r.type)) || !this.ai.userCanKick()) { this.pressShoot(); return; }
     this.passHold = null;
     if (this.simTime - this.lastKickTime < 0.25) return;
@@ -936,7 +965,7 @@ export class FootballGame {
     const spot = this.ai.restart;
     if (spot && spot.taker !== this.ai.user) return;
     if (spot && !KICKABLE.includes(spot.type)) {
-      if (this.ai.restart.type === 'corner') this.ai.cornerCross(this.ai.user, 0.03);
+      if (this.ai.restart.type === 'corner') this.ai.postCross(this.ai.user, 'primer', 0.03);
       else this.pressPass();
       return;
     }
@@ -1181,7 +1210,7 @@ export class FootballGame {
   _updateRingsAndLegs() {
     this._updateEnergy();
     for (const a of this.ai.home.agents) {
-      const look = a.user ? (a.sprinting ? 'sprint' : 'user') : this.ai.receiver === a || this.ai.owner === a ? 'lit' : 'off';
+      const look = a.user ? (a.sprinting ? 'sprint' : 'user') : this.ai.receiver === a || this.ai.owner === a ? 'lit' : a.asks ? 'ask' : 'off';
       const ent = a.ent;
       if (ent.ringLook === look) continue;
       ent.ringLook = look;
@@ -1189,6 +1218,7 @@ export class FootballGame {
         user: [0.78, 1.0, 0.27, 0.85, 1],
         sprint: [0.3, 0.85, 1.0, 0.95, 1.2],
         lit: [0.22, 0.74, 0.97, 0.85, 0.8],
+        ask: [1, 1, 1, 0.6, 0.75],
         off: [0.1, 0.14, 0.12, 0.25, 0.7]
       }[look];
       ent.ringMat.emissiveColor.set(r, g, b);
@@ -1220,8 +1250,10 @@ export class FootballGame {
       if (pen) document.body.classList.add(pen);
       this.penShown = pen;
     }
+    const cross = this._crossSpot();
+    this._label('lblSprint', cross === 'tiro' ? 'CENTRO' : cross ? '2.º PALO' : 'SPRINT');
     this._label('lblPass', mine === 'throw' ? 'SACAR' : mine === 'corner' ? 'CORTO' : can ? 'PASE' : keeperHas ? 'PEDIR' : 'CAMBIAR');
-    this._label('lblShoot', mine === 'throw' ? 'SACAR' : mine === 'corner' ? 'CENTRO' : can || keeperHas ? 'TIRO' : 'BARRIDA');
+    this._label('lblShoot', mine === 'throw' ? 'SACAR' : cross === 'centro' ? '1.er PALO' : can || keeperHas ? 'TIRO' : 'BARRIDA');
   }
 
   /** Los dos equipos formados en el centro, mirando a la cámara. */
@@ -1492,6 +1524,18 @@ export class FootballGame {
     }
   }
 
+  /** Cámara de transmisión: desde la tribuna, a lo largo de la cancha. */
+  _sideCamera(view, fx, fz, dt) {
+    // Deja más cancha por delante del que ataca
+    const team = this.ai.lastTeam;
+    const ahead = team ? team.dir * 5 : 0;
+    this.sideAhead = BABYLON.Scalar.Lerp(this.sideAhead || 0, ahead, Math.min(1, dt * 0.9));
+    const z = BABYLON.Scalar.Clamp(fz + this.sideAhead, -41, 41);
+    const x = Math.max(fx - view.back, -SIDE_MAX);
+    // Cerca de la línea de abajo se apunta más adentro, para no mirar de tan arriba
+    return { pos: new BABYLON.Vector3(x, view.height, z), look: new BABYLON.Vector3(Math.max(fx - 3, x + view.back * 0.6), 0, z) };
+  }
+
   _updateCamera(dt) {
     const ball = this.ball.position;
     const star = this.match.state === 'goal' && this.match.scorer;
@@ -1515,9 +1559,14 @@ export class FootballGame {
       const w = 0.45 + Math.min(0.45, Math.max(0, far - 10) / 30);
       const fx = BABYLON.Scalar.Lerp(p.x, ball.x, w);
       const fz = BABYLON.Scalar.Lerp(p.z, ball.z, w);
+      const side = SIDE_VIEWS[this.match.camera];
+      const c = this.ai.restart;
+      // En un córner lo que importa es el área, no el que lo tira
+      if (side && c && c.type === 'corner') ({ pos, look } = this._sideCamera(side, c.x * 0.1 - 2, Math.sign(c.z) * 41, dt));
+      else if (side) ({ pos, look } = this._sideCamera(side, fx, fz, dt));
       const view = CAMERA_VIEWS[this.match.camera];
-      pos = new BABYLON.Vector3(fx * 0.85, view.height, Math.min(fz + view.back, view.maxZ));
-      look = new BABYLON.Vector3(fx, 1.1, fz - view.ahead);
+      if (view) pos = new BABYLON.Vector3(fx * 0.85, view.height, Math.min(fz + view.back, view.maxZ));
+      if (view) look = new BABYLON.Vector3(fx, 1.1, fz - view.ahead);
     }
     // Al esprintar se abre un poco el plano, para sentir la velocidad
     const fov = !this.demo && !star && this.ai.user.sprinting ? 0.82 : 0.75;
@@ -1536,13 +1585,15 @@ export class FootballGame {
       rate = 60;
     }
     const r = this.ai.restart;
-    if (r && r.type === 'corner' && !this.demo) {
+    const behind = this.demo || !SIDE_VIEWS[this.match.camera];
+    let shotKind = star ? 'gol' : 'juego';
+    if (r && r.type === 'corner' && !this.demo && behind) {
       // En los córners la cámara abre hacia el área
       const s = Math.sign(r.z);
       pos = new BABYLON.Vector3(r.x * 0.45, 15, Math.min(s * 42.5 + 24, 72.5));
       look = new BABYLON.Vector3(r.x * 0.38, 1, s * 43.5);
     }
-    if (r && r.type === 'throw' && !this.demo) {
+    if (r && r.type === 'throw' && !this.demo && behind) {
       pos.x = r.x * 0.45;
       look.x = r.x * 0.62;
     }
@@ -1554,6 +1605,7 @@ export class FootballGame {
         pos = pen.human ? new BABYLON.Vector3(1.6, 3, -32.5) : new BABYLON.Vector3(0, 3.4, HALF_L + 6);
         look = pen.human ? new BABYLON.Vector3(0, 1.1, -50.5) : new BABYLON.Vector3(0, 1, 43.5);
         rate = 8;
+        shotKind = 'penal';
       } else if (r && r.type === 'freekick' && r.taker.team.human) {
         const d = Math.hypot(r.x, r.z + HALF_L);
         if (d < 42) {
@@ -1562,9 +1614,19 @@ export class FootballGame {
           pos = new BABYLON.Vector3(r.x + bx * 9.5, 4.6, r.z + bz * 9.5);
           look = new BABYLON.Vector3(r.x - bx * 12, 1, r.z - bz * 12);
           rate = 8;
+          this.freeView = { pos, look, until: this.simTime + 1 };
+          shotKind = 'libre';
         }
+      } else if (!behind && this.freeView && this.simTime < this.freeView.until) {
+        // Se queda un momento detrás del que pateó, para ver a dónde va
+        ({ pos } = this.freeView);
+        look = new BABYLON.Vector3(ball.x, Math.max(1, ball.y * 0.7), ball.z);
+        shotKind = 'libre';
       }
     }
+    // Desde el costado, los cambios de toma son cortes, como en televisión
+    if (!behind && shotKind !== this.shotKind) this.cameraCut = true;
+    this.shotKind = shotKind;
     const shot = this.cardShot;
     if (shot && this.match.state === 'play' && this.simTime > shot.at) {
       // Primer plano del árbitro al mostrar la tarjeta

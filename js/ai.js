@@ -100,7 +100,7 @@ export class MatchAI {
       team.agents = team.squad.slice();
       const people = team === this.home && this.people; // plantel de la carrera
       team.subs = [6, 7, 8].filter((i) => !people || people[i]);
-      for (const a of team.agents) { a.cards = 0; a.who = a.idx; a.energy = 1; a.ent.root.setEnabled(true); this._rate(a); }
+      for (const a of team.agents) { a.cards = 0; a.who = a.idx; a.ent.root.setEnabled(true); this._rate(a); }
     }
     this.agents = [...this.home.agents, ...this.away.agents];
   }
@@ -126,6 +126,7 @@ export class MatchAI {
   _rate(a) {
     const p = a.team === this.home && this.people && this.people[a.who];
     a.rating = p ? p.rating : 0;
+    a.energy = p && p.fit ? Math.max(0.45, p.fit) : 1; // en la carrera se llega al partido con el físico que se tenga
     a.form = p ? 1 + clamp((p.rating - 62) * 0.002, -0.04, 0.05) : 1;
   }
 
@@ -135,7 +136,7 @@ export class MatchAI {
     if (!team.subs.includes(who) || !team.agents.includes(a) || a.role === 'GK') return false;
     const left = a.who;
     team.subs = team.subs.filter((s) => s !== who);
-    Object.assign(a, { who, energy: 1, cards: 0, stun: 0 });
+    Object.assign(a, { who, cards: 0, stun: 0 });
     this._rate(a);
     if (this.played) this.played.add(who);
     this.onEvent('sub', a, { left });
@@ -315,7 +316,7 @@ export class MatchAI {
       const pass = this._evalPass(this.user, m);
       // Primero los que están en la dirección pedida; si no hay, el mejor de los demás
       const score = (dot < 0.5 ? -5 : 0) + dot * 2.2 + pass.safety * 0.6 - d * 0.012 - (m.role === 'GK' ? 0.6 : 0)
-        - (this._isThrow() && d > 22 ? 8 : 0) - (this._isAhead(m) ? 1.3 : 0);
+        + (m.asks ? 0.25 : 0) - (this._isThrow() && d > 22 ? 8 : 0) - (this._isAhead(m) ? 1.3 : 0);
       if (score > bestScore) { bestScore = score; best = pass; }
     }
     if (!best) return false;
@@ -372,6 +373,33 @@ export class MatchAI {
     if (isShot) this.onEvent('shot', this.user);
   }
 
+  /** Compañeros libres que levantan la mano para que el usuario se la pase: a lo más dos. */
+  _askForBall(dt) {
+    this.askTimer = (this.askTimer || 0) - dt;
+    const u = this.user;
+    const on = this.home.human && this.owner === u && !this.restart && !this.out && !this.duel;
+    if (!on) { if (this.asking) { for (const a of this.agents) a.asks = false; this.asking = false; } return; }
+    if (this.askTimer > 0) return;
+    this.askTimer = 0.35;
+    const free = [];
+    for (const m of u.team.agents) {
+      if (m === u || m.role === 'GK' || m.stun > 0) continue;
+      const d = hyp(m.pos, u.pos);
+      const room = this._nearest(m.pos, u.team.rival.agents);
+      // Al que ya la estaba pidiendo se le exige menos, para que no suba y baje la mano
+      if (d < 7 || d > 36 || room < (m.asks ? 3.4 : 4.6) || this._isAhead(m)) continue;
+      if (this._laneClear(this.ball, m.pos, u.team) < (m.asks ? 0.35 : 0.55)) continue;
+      const gain = (m.pos.z - u.pos.z) * u.team.dir;
+      const score = this._threat(m.pos, u.team) + Math.min(room, 10) * 0.05 + gain * 0.015 + (m.asks ? 0.15 : 0);
+      if (gain > -6) free.push({ m, score });
+    }
+    free.sort((a, b) => b.score - a.score);
+    // El segundo solo si está en otra parte de la cancha
+    const two = free.slice(0, 1).concat(free.slice(1).filter((f) => hyp(f.m.pos, free[0].m.pos) > 9).slice(0, 1));
+    for (const m of u.team.agents) m.asks = two.some((f) => f.m === m);
+    this.asking = free.length > 0;
+  }
+
   /** El usuario pide el balón a un compañero. */
   callForPass() {
     const o = this.owner;
@@ -417,6 +445,7 @@ export class MatchAI {
       this._updateTeam(team, dt);
     }
     this._separate();
+    this._askForBall(dt);
     if (this.restart) this._updateRestart(dt);
     else if (this.owner) this._carryBall(this.owner, dt);
     if (this.duel && this.duel.kicked && !this.duel.over) {
@@ -977,9 +1006,11 @@ export class MatchAI {
       if (dist < 30 && (HALF_L - u) / dist > 0.5 && Math.random() < 0.85) { this._freeShot(t); return; }
       if (dist < FREE_RANGE) { this.cornerCross(t, t.team.skill.error); return; }
     }
-    if (r.type === 'corner' && Math.random() < 0.8) {
-      this.cornerCross(t, t.team.skill.error);
-      return;
+    if (r.type === 'corner') {
+      // Varía: primer palo, segundo palo, al mejor ubicado o en corto
+      const p = Math.random();
+      if (p < 0.55) { this.postCross(t, p < 0.28 ? 'primer' : 'segundo', t.team.skill.error); return; }
+      if (p < 0.8) { this.cornerCross(t, t.team.skill.error); return; }
     }
     let best = null;
     for (const m of t.team.agents) {
@@ -990,6 +1021,19 @@ export class MatchAI {
       if (!best || p.score > best.score) best = p;
     }
     this._pass(t, best, t.team.skill.error * 0.5);
+  }
+
+  /** Centro preparado al 'primer' o al 'segundo' palo: el que está mejor parado entra a buscarlo. */
+  postCross(from, post, error) {
+    const d = from.team.dir;
+    const s = Math.sign(this.ball.x) || 1;
+    const spot = post === 'primer'
+      ? { x: s * (2.4 + Math.random() * 1.3), z: (HALF_L - 4.6) * d }
+      : { x: -s * (3.2 + Math.random() * 1.6), z: (HALF_L - 6.2) * d };
+    const mate = from.team.agents.filter((m) => m !== from && m.role !== 'GK')
+      .sort((a, b) => hyp(a.pos, spot) - hyp(b.pos, spot))[0];
+    if (!mate) return;
+    this._cross(from, mate, error, spot);
   }
 
   /** Centro al área desde el córner, al mejor ubicado para cabecear. */
@@ -1015,12 +1059,12 @@ export class MatchAI {
   }
 
   /** Balón por alto para que llegue a la altura de la cabeza. */
-  _cross(from, mate, error) {
+  _cross(from, mate, error, spot = null) {
     const start = { x: this.ball.x, z: this.ball.z };
     const vy = 8.1;
     const rise = 1.9 - Math.max(this.ballRadius, Math.min(this.ball.y, 1));
     const t = (vy + Math.sqrt(vy * vy - 2 * GRAVITY * rise)) / GRAVITY;
-    const target = {
+    const target = spot ? { x: spot.x + noise() * error * 14, z: spot.z + noise() * error * 14 } : {
       x: clamp(mate.pos.x + mate.vel.x * t * 0.6, -16, 16) + noise() * error * 14,
       z: clamp(mate.pos.z + mate.vel.z * t * 0.6, -48, 48) + noise() * error * 14
     };

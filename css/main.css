@@ -690,10 +690,17 @@ body:not([data-buttons="solidos"]) .status small { color: #e5eee8; }
 #career h2 { margin: 0 0 4px; font-size: 10px; letter-spacing: .12em; color: #d2ddd6; }
 .squad .squad { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 .squad .squad button {
-  display: grid; grid-template-columns: 34px 1fr auto 20px 26px; align-items: center; gap: 7px;
+  display: grid; grid-template-columns: 34px 1fr auto 30px 26px; align-items: center; gap: 7px;
   width: 100%; margin-bottom: 3px; padding: 7px 9px; border: 1px solid transparent; border-radius: 7px;
   background: rgba(7,18,14,.82); color: #fff; font: inherit; font-size: 13px; font-weight: 800; text-align: left; cursor: pointer;
 }
+.squad .squad em { height: 5px; border-radius: 3px; background: rgba(255,255,255,.18); overflow: hidden; }
+.squad .squad em s { display: block; height: 100%; background: var(--lime); }
+.squad .squad em.mid s { background: #ffc62e; }
+.squad .squad em.low s { background: #ff7a5c; }
+.aims.market > div { grid-template-columns: 22px 1fr 60px; }
+.aims .ok i, .aims .ok b { color: var(--lime); }
+.aims .lost { opacity: .6; }
 .squad .squad button.on { border-color: var(--lime); }
 .squad .squad .hurt { opacity: .65; }
 .squad .squad u { color: #ff7a5c; font-size: 11px; text-decoration: none; }
