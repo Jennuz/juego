@@ -19,6 +19,7 @@ const START = [
 ];
 const NAMES = ['AGUILAR', 'ARAYA', 'BARRÍA', 'BUSTOS', 'CAMPOS', 'CÁRDENAS', 'CASTRO', 'CERDA', 'CORTÉS', 'DÍAZ', 'DURÁN', 'ESPINOZA', 'FARÍAS', 'FUENTES', 'GALLARDO', 'GODOY', 'HERRERA', 'IBARRA', 'JARA', 'LAGOS', 'LEIVA', 'MANCILLA', 'MATUS', 'MOLINA', 'MONDACA', 'MUÑOZ', 'NAVARRO', 'OLIVARES', 'OSORIO', 'PAREDES', 'PEÑA', 'QUIROZ', 'REYES', 'RIQUELME', 'SAAVEDRA', 'SALAZAR', 'TAPIA', 'TORO', 'URRUTIA', 'VALDÉS', 'VIDELA', 'YÁÑEZ', 'ZAMORA', 'ZÚÑIGA'];
 
+const FRESH = { fit: 100, games: 0, allGames: 0, allGoals: 0, boots: 0 }; // físico, partidos y goles
 const any = (list) => list[Math.floor(Math.random() * list.length)];
 const between = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const limit = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -41,9 +42,17 @@ export class Career {
         && [p.rating, p.age, p.look, p.pot, p.number, p.inj, p.goals].every(Number.isFinite);
       if (d && Array.isArray(d.squad) && d.squad.length >= MIN && d.squad.every(good) && Array.isArray(d.market) && d.market.every(good)
         && Number.isFinite(d.money) && Number.isInteger(d.season) && (d.division === 1 || d.division === 2)) this.data = d;
+      // Las carreras guardadas antes no traen el físico, la ficha ni los objetivos
+      if (this.data) {
+        for (const p of [...d.squad, ...d.market]) for (const [k, v] of Object.entries(FRESH)) if (!Number.isFinite(p[k])) p[k] = v;
+        d.past = Array.isArray(d.past) ? d.past.filter((q) => q && [q.season, q.division, q.place].every(Number.isInteger)) : [];
+        const fine = (a) => a && ['puesto', 'goles', 'valla', 'figura', 'joven'].includes(a.kind) && Number.isFinite(a.n) && Number.isFinite(a.prize);
+        if (!Array.isArray(d.aims) || !d.aims.length || !d.aims.every(fine)) d.aims = null;
+      }
     } catch { /* guardado ilegible: se empieza de nuevo */ }
     this._league();
     if (this.data && !this.league.data) this.data = null;
+    if (this.data && !this.data.aims) this._aims();
   }
 
   _league() {
@@ -61,13 +70,14 @@ export class Career {
   get boost() { return (this.data.division === 1 ? 0.3 : -0.35) + Math.min(0.3, (this.data.season - 1) * 0.06); }
 
   start(level) {
-    this.data = { season: 1, division: 2, money: 150, next: 1, squad: [], market: [], news: [], titles: 0 };
+    this.data = { season: 1, division: 2, money: 150, next: 1, squad: [], market: [], news: [], titles: 0, past: [] };
     START.forEach(([name, pos, rating, age, number], i) => {
-      this.data.squad.push({ id: this.data.next++, name, pos, rating, age, number, look: [0, 1, 2, 3, 4, 5, 13, 14, 15][i], pot: rating + between(8, 22), inj: 0, goals: 0 });
+      this.data.squad.push({ id: this.data.next++, name, pos, rating, age, number, look: [0, 1, 2, 3, 4, 5, 13, 14, 15][i], pot: rating + between(8, 22), inj: 0, goals: 0, ...FRESH });
     });
     this._league();
     this.league.start(level);
     this._market();
+    this._aims();
     this.tab = 'plantel';
     this._save();
   }
@@ -85,7 +95,7 @@ export class Career {
   /** Lo que el partido necesita de cada puesto (0 a 8); null si no puede entrar. */
   lineup() {
     return this.data.squad.slice(0, 9).map((p, i) => (i > 5 && (p.inj || p.pos === 'GK') ? null
-      : { id: p.id, name: p.name, look: p.look, number: p.number, rating: this.rating(p, i) }));
+      : { id: p.id, name: p.name, look: p.look, number: p.number, rating: this.rating(p, i), fit: p.fit / 100 }));
   }
 
   /** Nivel de equipo en la misma escala que las mejoras de MI EQUIPO (0 a 5). */
@@ -132,6 +142,83 @@ export class Career {
     this._save();
   }
 
+  /** Arma el mejor equipo posible, dejando descansar a los cansados. */
+  best() {
+    const s = this.data.squad;
+    const left = s.slice();
+    const worth = (p, i) => this.rating(p, i) - Math.max(0, 75 - p.fit) * 0.3;
+    const take = (i, fits) => {
+      const list = left.filter(fits).sort((a, b) => worth(b, i) - worth(a, i));
+      const p = list[0];
+      if (p) left.splice(left.indexOf(p), 1);
+      return p;
+    };
+    const team = [5, 0, 1, 2, 3, 4].map((i) => [i, take(i, (p) => !p.inj && (i === 5) === (p.pos === 'GK'))]);
+    if (team.some(([, p]) => !p)) return;
+    const first = team.sort((a, b) => a[0] - b[0]).map(([, p]) => p);
+    this.data.squad = [...first, ...left.sort((a, b) => worth(b, 9) - worth(a, 9))];
+    this._tidy();
+    this.pick = null;
+    this.note = 'EQUIPO LISTO: LOS MÁS CANSADOS DESCANSAN';
+    this._save();
+  }
+
+  // ---------- Objetivos ----------
+
+  /** Dos metas por temporada: una de posición y otra al azar. */
+  _aims() {
+    const d = this.data;
+    const last = d.past[d.past.length - 1];
+    const same = last && last.division === d.division;
+    const place = d.division === 2 ? (d.season === 1 ? 4 : 2) : same ? Math.max(1, last.place - 1) : 5;
+    const more = d.division === 1 ? 1.5 : 1;
+    const extra = [['goles', d.division === 1 ? 11 : 13, 90], ['valla', 9, 90], ['figura', 5, 80]];
+    if (d.squad.some((p) => p.age <= 21 && p.pos !== 'GK')) extra.push(['joven', 4, 80]);
+    const [kind, n, prize] = any(extra);
+    d.aims = [{ kind: 'puesto', n: Math.min(7, place), prize: Math.round((place <= 2 ? 200 : 140) * more) }, { kind, n, prize: Math.round(prize * more) }];
+  }
+
+  /** Cómo va una meta: { text, now, ok }. */
+  aim(a) {
+    const t = this.league.data.table.you;
+    const over = !this.league.active;
+    if (a.kind === 'puesto') {
+      const { place } = this.league;
+      return { text: a.n === 1 ? 'SAL CAMPEÓN' : `TERMINA ENTRE LOS ${a.n} PRIMEROS`, now: this.league.data.round ? `VAS ${place}.º` : 'POR JUGAR', ok: over && place <= a.n };
+    }
+    if (a.kind === 'goles') return { text: `MARCA ${a.n} GOLES`, now: `${t.gf} DE ${a.n}`, ok: t.gf >= a.n };
+    if (a.kind === 'valla') return { text: `NO RECIBAS MÁS DE ${a.n} GOLES`, now: `LLEVAS ${t.ga}`, ok: over && t.ga <= a.n };
+    if (a.kind === 'figura') {
+      const top = [...this.data.squad].sort((p, q) => q.goals - p.goals)[0];
+      return { text: `QUE UN JUGADOR TUYO HAGA ${a.n} GOLES`, now: top.goals ? `${top.name}: ${top.goals}` : 'NADIE AÚN', ok: top.goals >= a.n };
+    }
+    const kid = this.data.squad.filter((p) => p.age <= 21 && p.pos !== 'GK').sort((p, q) => q.games - p.games)[0];
+    return { text: `HAZ JUGAR ${a.n} PARTIDOS A UN MENOR DE 22`, now: kid ? `${kid.name}: ${kid.games}` : 'NO TIENES', ok: !!kid && kid.games >= a.n };
+  }
+
+  /** Al terminar la última fecha se pagan las metas y el premio al goleador. */
+  _close() {
+    const d = this.data;
+    const news = [];
+    for (const a of d.aims) {
+      a.done = this.aim(a).ok;
+      if (!a.done) continue;
+      d.money += a.prize;
+      news.push(`META CUMPLIDA: +$${a.prize}`);
+    }
+    const top = Object.entries(this.league.data.goals).sort((a, b) => b[1] - a[1]);
+    const star = top.length && top.find(([key, n]) => n === top[0][1] && key.startsWith('you:'));
+    const p = star && d.squad.find((q) => `you:${q.name}` === star[0]);
+    if (p) {
+      const prize = d.division === 1 ? 150 : 100;
+      p.boots += 1;
+      d.money += prize;
+      news.push(`${p.name} ES EL GOLEADOR DE LA LIGA: +$${prize}`);
+    }
+    d.past = [...d.past, { season: d.season, division: d.division, place: this.league.place }].slice(-6);
+    return news;
+  }
+
   // ---------- Mercado ----------
 
   _free(looks) {
@@ -146,7 +233,7 @@ export class Career {
     const name = any(NAMES.filter((n) => !all.some((p) => p.name === n)));
     let number = pos === 'GK' ? 12 : 3;
     while (all.some((p) => p.number === number)) number += 1;
-    return { id: d.next++, name, pos, rating, age, number, look, pot: limit(rating + between(2, Math.max(4, 30 - age) + 4), 0, 92), inj: 0, goals: 0 };
+    return { id: d.next++, name, pos, rating, age, number, look, pot: limit(rating + between(2, Math.max(4, 30 - age) + 4), 0, 92), inj: 0, goals: 0, ...FRESH };
   }
 
   _market() {
@@ -223,11 +310,14 @@ export class Career {
       const p = id === 'you' && team[who];
       if (!p) return s;
       p.goals += 1;
+      p.allGoals += 1;
       return `you:${p.name}`;
     });
     for (const p of d.squad) if (p.inj > 0) { p.inj -= 1; if (!p.inj) news.push(`${p.name} SE RECUPERÓ`); }
     team.forEach((p, slot) => {
       const on = played.includes(slot);
+      const worn = p.fit;
+      if (on) { p.games += 1; p.allGames += 1; }
       if (p.inj && !on) return;
       let chance = p.age <= 21 ? 0.55 : p.age <= 25 ? 0.4 : p.age <= 29 ? 0.22 : p.age <= 32 ? 0.08 : 0;
       if (!on) chance *= 0.4;
@@ -235,15 +325,24 @@ export class Career {
       if (p.rating < p.pot && Math.random() < chance) { p.rating += 1; news.push(`${p.name} SUBE A ${p.rating}`); }
       const hurt = d.squad.filter((q) => q.inj).length;
       const spare = d.squad.filter((q) => q !== p && !q.inj && q.pos !== 'GK').length > 5;
-      if (on && p.pos !== 'GK' && hurt < 2 && spare && Math.random() < (tired.includes(slot) ? 0.11 : 0.04)) {
+      if (on && p.pos !== 'GK' && hurt < 2 && spare && Math.random() < (tired.includes(slot) ? 0.09 : 0.03) + (worn < 50 ? 0.08 : 0)) {
         p.inj = between(1, 3);
         news.unshift(`${p.name} LESIONADO: ${p.inj} FECHA${p.inj > 1 ? 'S' : ''}`);
       }
     });
+    // Jugar todas las fechas desgasta; quedarse en la banca recupera
+    d.squad.forEach((p, slot) => {
+      const on = slot < 9 && played.includes(slot);
+      const cost = !on ? -30 : p.pos === 'GK' ? 2 : slot > 5 ? 4 : p.age > 30 ? 18 : p.age < 22 ? 11 : 14;
+      p.fit = limit(p.fit - cost, 30, 100);
+    });
+    const worn = d.squad.slice(0, 6).filter((p) => p.fit < 60).length;
+    if (worn) news.push(worn > 1 ? `${worn} TITULARES CANSADOS` : '1 TITULAR CANSADO');
     const pay = (mine > theirs ? 110 : mine === theirs ? 60 : 30) + Math.min(5, mine) * 10;
     const prize = d.division === 1 ? Math.round(pay * 1.5) : pay;
     d.money += prize;
     const result = this.league.report(mine, theirs, goals);
+    if (!this.league.active) news.unshift(...this._close());
     d.news = news.slice(0, 4);
     this.tab = 'plantel';
     this.note = '';
@@ -274,7 +373,8 @@ export class Career {
     d.squad = d.squad.map((p) => {
       p.age += 1;
       p.inj = 0;
-      p.goals = 0;
+      p.goals = p.games = 0;
+      p.fit = 100;
       if (p.age > 32) p.rating = Math.max(45, p.rating - between(1, 3));
       if (p.age < 36) return p;
       // Se retira y sube un juvenil a su puesto
@@ -287,6 +387,7 @@ export class Career {
     this.league.start(level);
     this._tidy();
     this._market();
+    this._aims();
     d.news = [`PREMIO DE LA TEMPORADA: $${prize}`, ...news].slice(0, 4);
     this._save();
   }
@@ -298,10 +399,24 @@ export class Career {
   // ---------- Pantalla ----------
 
   html() {
-    const tabs = [['plantel', 'PLANTEL'], ['fichajes', 'FICHAJES'], ['tabla', 'TABLA']]
+    const tabs = [['plantel', 'PLANTEL'], ['fichajes', 'FICHAJES'], ['tabla', 'TABLA'], ['metas', 'METAS']]
       .map(([id, name]) => `<button class="mini-btn ${id === this.tab ? 'on' : ''}" type="button" data-tab="${id}">${name}</button>`).join('');
-    const body = this.tab === 'tabla' ? `<div class="league">${this.league.html()}</div>` : this.tab === 'fichajes' ? this._marketHtml() : this._squadHtml();
+    const body = this.tab === 'tabla' ? `<div class="league">${this.league.html()}</div>` : this.tab === 'metas' ? this._aimsHtml() : this.tab === 'fichajes' ? this._marketHtml() : this._squadHtml();
     return `<nav>${tabs}<b>$${this.data.money}</b></nav>${body}`;
+  }
+
+  _aimsHtml() {
+    const d = this.data;
+    const over = !this.league.active;
+    const rows = d.aims.map((a) => {
+      const { text, now, ok } = this.aim(a);
+      const done = over ? a.done : ok;
+      return `<div class="${done ? 'ok' : over ? 'lost' : ''}"><i>${done ? '✔' : over ? '✕' : '●'}</i><span>${text}<small>${now}</small></span><b>$${a.prize}</b></div>`;
+    }).join('');
+    const extra = '<div><i>●</i><span>TEN AL GOLEADOR DE LA LIGA<small>PREMIO EXTRA</small></span>'
+      + `<b>$${d.division === 1 ? 150 : 100}</b></div>`;
+    const past = d.past.slice(-4).map((q) => `T${q.season} ${q.division === 1 ? 'PRIMERA' : 'SEGUNDA'} ${q.place}.º`).join(' · ');
+    return `<div class="market aims">${rows}${extra}</div><p class="news">${past || 'LAS METAS SE PAGAN AL TERMINAR LA TEMPORADA'}</p>`;
   }
 
   _squadHtml() {
@@ -310,14 +425,15 @@ export class Career {
       const out = SLOTS[i] && SLOTS[i] !== p.pos;
       const extra = p.inj ? `<u>✚ ${p.inj}</u>` : p.goals ? `<small>⚽ ${p.goals}</small>` : '<small></small>';
       return `<button type="button" data-id="${p.id}" class="${p.id === this.pick ? 'on' : ''} ${p.inj ? 'hurt' : ''}">`
-        + `<i class="${out ? 'out' : ''}">${POS[SLOTS[i] || p.pos]}</i><span>${p.name}</span>${extra}<small>${p.age}</small><b>${this.rating(p, i)}</b></button>`;
+        + `<i class="${out ? 'out' : ''}">${POS[SLOTS[i] || p.pos]}</i><span>${p.name}</span>${extra}<em class="${p.fit < 50 ? 'low' : p.fit < 70 ? 'mid' : ''}"><s style="width:${p.fit}%"></s></em><b>${this.rating(p, i)}</b></button>`;
     };
     const p = s.find((q) => q.id === this.pick);
     let foot = this.note || this.data.news.join(' · ') || 'TOCA DOS JUGADORES PARA CAMBIARLOS DE LUGAR';
+    if (!p) foot += '<button class="mini-btn" type="button" data-best="1">ARMAR EQUIPO</button>';
     if (p) {
       const why = this.keep(p);
       const price = Math.round(valueOf(p) * 0.8);
-      foot = `${this.note || `${p.name} · ${LONG[p.pos]} · ${p.age} AÑOS · NIVEL ${p.rating}${p.rating < p.pot ? ' ▲' : ''}`}`
+      foot = `<span>${this.note || `${p.name} · ${LONG[p.pos]} · ${p.age} AÑOS · ${p.rating < p.pot ? 'PUEDE CRECER ▲ · ' : ''}FÍSICO ${Math.round(p.fit)} %<br>TEMPORADA: ${p.games} PJ, ${p.goals} G · CARRERA: ${p.allGames} PJ, ${p.allGoals} G${p.boots ? ` · GOLEADOR DE LIGA ×${p.boots}` : ''}`}</span>`
         + `<button class="mini-btn" type="button" data-sell="1" ${why ? 'disabled' : ''}>${why || (this.sure ? `¿SEGURO? $${price}` : `VENDER $${price}`)}</button>`;
     }
     return `<div class="squad"><section><h2>TITULARES</h2>${s.slice(0, 6).map(row).join('')}</section>`

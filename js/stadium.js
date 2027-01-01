@@ -3,9 +3,9 @@
 
 import { SKY_SIZE, paintSky } from './sky.js';
 import { BOX_DEPTH, BOX_HALF, CIRCLE, GOAL_H, GOAL_HALF, HALF_L, HALF_W, SMALL_DEPTH, SMALL_HALF, SPOT } from './pitch.js';
-import { Benches, Flags, banners, crowdMotion } from './fans.js';
+import { Benches, Flags, banners, crowdMotion, fanShape } from './fans.js';
 
-const BACK = -1; // el público mira hacia +z en su propio eje: la espalda queda en -z
+const POSES = 3; // posturas del público, cada una en su propia malla por sector
 const ROWS_LOW = 10;
 const ROWS_UP = 9;
 const ROW_DEPTH = 0.9;
@@ -193,7 +193,7 @@ export class Stadium {
   reduceDetail() {
     this.lowDetail = true;
     if (this.rain) this.rain.setEnabled(false);
-    this.crowd.forEach((m, i) => { if (i % 2) m.setEnabled(false); });
+    this.crowd.forEach((m, i) => { if (i % POSES) m.setEnabled(false); });
   }
 
   update(dt) {
@@ -205,7 +205,7 @@ export class Stadium {
     this.phase = (this.phase || 0) + dt * (home + away > 0 ? 9 : 2.2);
     if (this.light) {
       const jump = home + away > 0;
-      if (jump || this.jumped) this.crowd.forEach((m, i) => { m.position.y = Math.abs(Math.sin(this.phase + i * 1.7)) * (i > 5 ? away : home) * 0.32; });
+      if (jump || this.jumped) this.crowd.forEach((m, i) => { m.position.y = Math.abs(Math.sin(this.phase + i * 1.7)) * (i >= 3 * POSES ? away : home) * 0.32; });
       this.jumped = jump;
     } else if (this.motion) {
       // Con el partido tranquilo, de vez en cuando sale la ola
@@ -228,7 +228,7 @@ export class Stadium {
     if (!this.light) this.benches.update(dt, home, away);
     this._updateNet(dt);
     this._updateRain(dt);
-    this.boardTex.uOffset = (this.time * 0.012) % 1;
+    this.boardTex.uOffset = (this.time * 0.006) % 1;
   }
 
   _mat(name, color, emissive = 0) {
@@ -512,22 +512,26 @@ export class Stadium {
   }
 
   _boards() {
-    this.boardTex = this._texture('boardTex', 2048, 64, (ctx, w, h) => {
+    this.boardTex = this._texture('boardTex', 4096, 64, (ctx, w, h) => {
       const ads = [
         ['#0b1f3a', '#c8ff45', 'FOOTBALL MATCH'],
+        ['#f2efe6', '#a3271f', 'CAFÉ TRUENO'],
+        ['#101418', '#38bdf8', 'ÓRBITA MÓVIL'],
+        ['#b3202c', '#ffffff', 'BEBIDAS KÜRA'],
         ['#c8ff45', '#07130f', 'JUEGA LIMPIO'],
-        ['#101418', '#38bdf8', 'COPA ROBOT'],
-        ['#b3202c', '#ffffff', '¡VAMOS EQUIPO!']
+        ['#123c2b', '#f4d35e', 'BANCO ALERCE'],
+        ['#f2a900', '#1b1b1b', 'RUTA 5 NEUMÁTICOS'],
+        ['#2a1a4a', '#ffffff', 'PAN DE LA ESQUINA']
       ];
       ads.forEach(([bg, fg, text], i) => {
-        const x = (i * w) / 4;
+        const x = (i * w) / ads.length;
         ctx.fillStyle = bg;
-        ctx.fillRect(x, 0, w / 4, h);
+        ctx.fillRect(x, 0, w / ads.length, h);
         ctx.fillStyle = fg;
         ctx.font = 'bold 42px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(text, x + w / 8, h / 2 + 2);
+        ctx.fillText(text, x + w / ads.length / 2, h / 2 + 2, w / ads.length - 40);
       });
     });
     const mat = new BABYLON.StandardMaterial('boardMat', this.scene);
@@ -540,7 +544,7 @@ export class Stadium {
       p.position.set(x, 0.55, z);
       p.rotation.y = rotY;
       const uvs = p.getVerticesData('uv');
-      for (let i = 0; i < uvs.length; i += 2) uvs[i] *= len / 34;
+      for (let i = 0; i < uvs.length; i += 2) uvs[i] *= len / 68;
       p.setVerticesData('uv', uvs);
       p.material = mat;
       this._static(p);
@@ -590,45 +594,6 @@ export class Stadium {
     this._ring('apron', [[-2.5, 0.01], [0, 0.01]], this._mat('apron', '#4d5b60'));
   }
 
-  /** Persona sentada: torso y cabeza, sin la espalda ni la base, que nunca se ven (16 triángulos). */
-  _person() {
-    const torso = BABYLON.MeshBuilder.CreateBox('p', { width: 0.46, height: 0.62, depth: 0.3 }, this.scene);
-    torso.position.y = 0.42;
-    const head = BABYLON.MeshBuilder.CreateBox('h', { width: 0.24, height: 0.27, depth: 0.24 }, this.scene);
-    head.position.y = 0.9;
-    for (const m of [torso, head]) {
-      const nor = m.getVerticesData('normal');
-      m.setIndices(m.getIndices().filter((v, i, all) => {
-        const first = all[i - (i % 3)] * 3;
-        return nor[first + 1] > -0.5 && nor[first + 2] * BACK < 0.5;
-      }));
-      const c = m === torso ? [1, 1, 1, 1] : [1, 0.8, 0.66, 1];
-      const data = new Float32Array(m.getTotalVertices() * 4);
-      for (let i = 0; i < data.length; i += 4) data.set(c, i);
-      m.setVerticesData('color', data);
-    }
-    return BABYLON.Mesh.MergeMeshes([torso, head], true, true);
-  }
-
-  /** La misma persona en cuña hacia la cancha: 10 triángulos, y desde lejos no se distingue. */
-  _simplePerson() {
-    const data = new BABYLON.VertexData();
-    Object.assign(data, { positions: [], normals: [], indices: [], colors: [] });
-    const face = (pts, n, c) => {
-      const at = data.positions.length / 3;
-      for (const p of pts) { data.positions.push(...p); data.normals.push(...n); data.colors.push(...c); }
-      for (let i = 2; i < pts.length; i++) data.indices.push(at, at + i - 1, at + i);
-    };
-    for (const [w, d, y0, y1, c] of [[0.25, 0.17, 0.11, 0.73, [1, 1, 1, 1]], [0.14, 0.13, 0.765, 1.035, [1, 0.8, 0.66, 1]]]) {
-      for (const s of [-1, 1]) {
-        const pts = [[s * w, y0, -d], [0, y0, d], [0, y1, d], [s * w, y1, -d]];
-        face(s > 0 ? pts : pts.reverse(), [s * 0.45, 0, 0.89], c);
-      }
-      face([[-w, y1, -d], [0, y1, d], [w, y1, -d]], [0, 1, 0], c);
-    }
-    return data;
-  }
-
   /** Versión liviana: público sencillo y quieto (solo salta en los goles), banderas y bancas fijas. */
   setLight(light) {
     if (light === !!this.light) return;
@@ -636,14 +601,12 @@ export class Stadium {
     this.wave = null;
     if (!light) this._grassDetail();
     this.grassMat.detailMap.isEnabled = !light;
-    this.fullPerson = this.fullPerson || BABYLON.VertexData.ExtractFromMesh(this.crowd[0]);
-    const shape = light ? this._simplePerson() : this.fullPerson;
-    for (const m of this.crowd) {
-      shape.applyToMesh(m);
+    this.crowd.forEach((m, i) => {
+      fanShape(i % POSES, light).applyToMesh(m);
       m.material = light ? this.stillMat : this.crowdMat;
       m.position.y = 0;
       m.thinInstanceRefreshBoundingInfo(true);
-    }
+    });
   }
 
   /** Relieve de las briznas, visible de cerca. Solo en la versión PC. */
@@ -690,14 +653,13 @@ export class Stadium {
   }
 
   _crowd() {
-    const person = () => this._person();
     const home = ['#f2f2f2', '#d8222f', '#f2f2f2', '#1b2f57', '#e9dfd0'];
     const away = ['#2757c9', '#f0cf3a', '#2757c9', '#17264a', '#f2f2f2'];
     const mixed = ['#5c6770', '#c9b28a', '#7d2b33', '#34506e', '#e6e6e6', '#3d4a3c'];
     const palettes = [home, away, mixed].map((p) => p.map((h) => { const c = C3(h); return [c.r, c.g, c.b, 1]; }));
 
-    // Cuatro sectores x dos grupos: permite descartar los que no se ven y que salten alternados
-    const groups = Array.from({ length: 8 }, () => ({ m: [], c: [], away: [], home: [] }));
+    // Cuatro sectores x tres posturas: permite descartar los que no se ven y que salten alternados
+    const groups = Array.from({ length: 4 * POSES }, () => ({ m: [], c: [], away: [], home: [] }));
     const addRow = (o, y, density) => {
       const path = bowlPath(o, y);
       let carry = Math.random();
@@ -715,8 +677,9 @@ export class Stadium {
           const side = Math.abs(x) / 40 > Math.abs(z) / 60;
           const s = side ? z : x;
           if (Math.abs((((s % 14) + 14) % 14) - 7) < 0.65 || Math.random() > density) continue;
+          const pose = Math.random();
           const sector = side ? (x > 0 ? 0 : 1) : (z > 0 ? 2 : 3);
-          const g = groups[sector * 2 + (Math.random() > 0.5 ? 1 : 0)];
+          const g = groups[sector * POSES + (pose < 0.5 ? 0 : pose < 0.92 ? 1 : 2)];
           const k = 0.92 + Math.random() * 0.16;
           const mat = BABYLON.Matrix.Compose(
             V3(k, k, k),
@@ -739,9 +702,10 @@ export class Stadium {
     this.crowdMat = mat;
     this.motion = crowdMotion(mat);
     this.stillMat = this._mat('crowdStill', '#ffffff', 0.12);
+    crowdMotion(this.stillMat, false);
     groups.forEach((g, i) => {
-      const mesh = person();
-      mesh.name = `crowd_${i}`;
+      const mesh = new BABYLON.Mesh(`crowd_${i}`, this.scene);
+      fanShape(i % POSES, false).applyToMesh(mesh);
       mesh.material = mat;
       mesh.isPickable = false;
       mesh.thinInstanceSetBuffer('matrix', new Float32Array(g.m), 16, true);
