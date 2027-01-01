@@ -51,6 +51,7 @@ export class GameAudio {
     src.connect(band).connect(wave).connect(this.crowd).connect(this.master);
     src.start();
     lfo.start();
+    if (this.rainOn) this.setRain(true);
   }
 
   get live() {
@@ -64,9 +65,9 @@ export class GameAudio {
     this.crowd.gain.setTargetAtTime(0.05 + v * 0.13, this.ctx.currentTime, 0.5);
   }
 
-  _burst(freq, q, peak, attack, decay, type = 'bandpass') {
+  _burst(freq, q, peak, attack, decay, type = 'bandpass', delay = 0) {
     if (!this.live) return;
-    const t = this.ctx.currentTime;
+    const t = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noise;
     const f = this.ctx.createBiquadFilter();
@@ -96,6 +97,49 @@ export class GameAudio {
     o.connect(g).connect(this.master);
     o.start(t);
     o.stop(t + decay + 0.05);
+  }
+
+  /** Lluvia de fondo, suave. */
+  setRain(on) {
+    this.rainOn = on;
+    if (!this.ctx) return;
+    if (!this.rain) {
+      if (!on) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'highpass';
+      f.frequency.value = 2600;
+      this.rain = this.ctx.createGain();
+      this.rain.gain.value = 0;
+      src.connect(f).connect(this.rain).connect(this.master);
+      src.start();
+    }
+    this.rain.gain.setTargetAtTime(on ? 0.035 : 0, this.ctx.currentTime, 0.4);
+  }
+
+  /** La hinchada aplaude en ritmo cada cierto tiempo. */
+  update(dt) {
+    if (!this.live) return;
+    this.nextChant = (this.nextChant ?? 9) - dt;
+    if (this.nextChant > 0) return;
+    this.nextChant = 16 + Math.random() * 16;
+    const beat = [0, 0.5, 1, 1.25, 1.5, 2, 2.25, 2.5, 2.75, 3, 3.5];
+    for (let bar = 0; bar < 2; bar++) {
+      for (const b of beat) {
+        const at = (bar * 4 + b) * 0.42 + Math.random() * 0.015;
+        this._burst(1500, 0.9, 0.11, 0.004, 0.07, 'bandpass', at);
+        if (b % 1 === 0) this._tone(95, 58, 0.16, 0.16, 'sine', at);
+      }
+    }
+  }
+
+  /** Silbidos y abucheo tras una falta del rival. */
+  boo() {
+    this._burst(260, 1.4, 0.6, 0.35, 1.7);
+    this._tone(1900, 2500, 0.03, 0.6, 'sine', 0.2);
+    this._tone(2100, 2700, 0.025, 0.5, 'sine', 0.55);
   }
 
   kick(power) {

@@ -47,15 +47,16 @@ export class Cup {
   }
 
   /** Registra tu resultado, simula los demás y arma la ronda siguiente. */
-  report(mine, theirs) {
+  report(mine, theirs, pens) {
     const list = this.data.rounds[this.round];
     for (const m of list) {
       if (m === this.myMatch) {
         m.ga = m.a === YOU ? mine : theirs;
         m.gb = m.a === YOU ? theirs : mine;
+        if (pens) [m.pa, m.pb] = m.a === YOU ? pens : [pens[1], pens[0]];
       } else this._simulate(m);
     }
-    const winners = list.map((m) => (m.ga > m.gb ? m.a : m.b));
+    const winners = list.map((m) => (m.ga + (m.pa || 0) / 100 > m.gb + (m.pb || 0) / 100 ? m.a : m.b));
     if (!winners.includes(YOU) || winners.length === 1) {
       this.data.over = true;
       this.data.champion = winners.length === 1 ? winners[0] : null;
@@ -85,15 +86,15 @@ export class Cup {
   }
 
   html() {
-    const team = (id, goals, other) => {
+    const team = (id, goals, other, pens, otherPens) => {
       if (!id) return '<li class="tbd">POR DEFINIR</li>';
       const t = id === YOU ? { name: HOME_NAME, color: '#f4f4f2' } : teamById(id);
-      const cls = [id === YOU ? 'you' : '', goals !== undefined && goals < other ? 'lost' : ''].join(' ');
-      return `<li class="${cls}"><i style="background:${t.color}"></i>${t.name}<b>${goals ?? ''}</b></li>`;
+      const cls = [id === YOU ? 'you' : '', goals !== undefined && (goals < other || pens < otherPens) ? 'lost' : ''].join(' ');
+      return `<li class="${cls}"><i style="background:${t.color}"></i>${t.name}<b>${goals ?? ''}${pens !== undefined ? ` (${pens})` : ''}</b></li>`;
     };
     return ROUNDS.map((name, r) => {
       const games = this.data.rounds[r] || Array.from({ length: 4 >> r }, () => ({}));
-      return `<section><h2>${name}</h2>${games.map((m) => `<ul>${team(m.a, m.ga, m.gb)}${team(m.b, m.gb, m.ga)}</ul>`).join('')}</section>`;
+      return `<section><h2>${name}</h2>${games.map((m) => `<ul>${team(m.a, m.ga, m.gb, m.pa, m.pb)}${team(m.b, m.gb, m.ga, m.pb, m.pa)}</ul>`).join('')}</section>`;
     }).join('');
   }
 }

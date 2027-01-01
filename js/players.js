@@ -222,6 +222,7 @@ const BONES = [
 ];
 const KICK_TIME = 0.46;
 const JUMP_TIME = 0.55;
+const FALL_TIME = 1.5;
 const SKILL_TIME = 0.46;
 const RAD = Math.PI / 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -261,6 +262,7 @@ export class PlayerAnimator {
     this.kick = 0;
     this.jump = 0;
     this.skill = 0;
+    this.fall = 0;
     this.w = { move: 0, run: 0, slide: 0, dive: 0, happy: 0, sad: 0, hold: 0, over: 0, lean: 0 };
     this.bones = {};
     for (const node of model.getDescendants(false)) {
@@ -284,6 +286,9 @@ export class PlayerAnimator {
   startKick() { this.kick = KICK_TIME; }
 
   startHeader() { this.jump = JUMP_TIME; }
+
+  /** Lo derribaron: cae hacia delante y se levanta. */
+  startFall() { this.fall = FALL_TIME; }
 
   /** kind: 'finta' (paso lateral) o 'ruleta' (giro completo). */
   startSkill(kind, side) {
@@ -310,6 +315,7 @@ export class PlayerAnimator {
     this.kick = Math.max(0, this.kick - dt);
     this.jump = Math.max(0, this.jump - dt);
     this.skill = Math.max(0, this.skill - dt);
+    this.fall = Math.max(0, this.fall - dt);
     this.time += dt;
     // La zancada se alarga con la velocidad, así el pie no patina
     const back = (state.forward ?? 1) < -0.3;
@@ -481,6 +487,20 @@ export class PlayerAnimator {
       to('head', [34, 0, 0], k); to('spine', [10, 0, 0], k);
       to('armL', [6, 0, 34], k); to('armR', [6, 0, -34], k);
       to('foreL', [-62, -58, 0], k); to('foreR', [-62, 58, 0], k);
+    }
+
+    if (this.fall > 0) {
+      const t = 1 - this.fall / FALL_TIME;
+      const k = keys([[0, 0], [0.16, 1], [0.62, 1], [1, 0]], t);
+      to('armL', [-128, 0, 28], k); to('armR', [-128, 0, -28], k);
+      to('foreL', [-38, 0, 0], k); to('foreR', [-38, 0, 0], k);
+      to('legL', [4, 0, 6], k); to('legR', [-12, 0, -6], k);
+      to('shinL', [34, 0, 0], k); to('shinR', [16, 0, 0], k);
+      to('footL', [40, 0, 0], k); to('footR', [40, 0, 0], k);
+      to('head', [-24, 0, 0], k); to('spine', [-6, 0, 0], k); to('chest', [0, 0, 0], k);
+      lean = mix(lean, 80 * RAD, k);
+      roll *= 1 - k;
+      lift += 0.14 * k;
     }
 
     for (const n of BONES) this.bones[n].rotation.set(p[n][0], p[n][1], p[n][2]);

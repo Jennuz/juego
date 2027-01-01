@@ -20,6 +20,10 @@ const TIMES = {
     sky: ['#3b3f78', '#b0688a', '#ffb070', '#7a5a5c'], fog: [0.72, 0.5, 0.46], stands: 0.8, lamps: 0.55,
     hemi: [0.95, 1, 0.92, 0.9], ground: [0.26, 0.22, 0.2], sun: [2.7, 1, 0.8, 0.58], dir: [0.8, -1, -0.3], contrast: 1.18
   },
+  lluvia: {
+    sky: ['#39434d', '#5c6870', '#7f8b90', '#55605f'], fog: [0.42, 0.48, 0.51], stands: 0.62, lamps: 0.8,
+    hemi: [1.0, 0.9, 0.96, 1], ground: [0.14, 0.2, 0.18], sun: [1.45, 0.92, 0.97, 1], dir: [0.3, -1, -0.28], contrast: 1.16, rain: true
+  },
   noche: {
     sky: ['#03060f', '#070d1d', '#131c33', '#0a0f1a'], fog: [0.05, 0.07, 0.12], stands: 0.55, lamps: 1,
     hemi: [0.62, 0.8, 0.88, 1], ground: [0.08, 0.16, 0.12], sun: [2.35, 0.94, 0.98, 1], dir: [0.3, -1, -0.28], contrast: 1.22
@@ -100,7 +104,42 @@ export class Stadium {
     }
     this.glare.setEnabled(t.lamps > 0);
     this.glareMat.alpha = t.lamps;
-    this.grassMat.specularColor.setAll(name === 'dia' ? 0.015 : 0.05);
+    this.grassMat.specularColor.setAll(t.rain ? 0.16 : name === 'dia' ? 0.015 : 0.05);
+    this.raining = !!t.rain;
+    if (t.rain && !this.rain) this._makeRain();
+    if (this.rain) this.rain.setEnabled(this.raining && !this.lowDetail);
+  }
+
+  /** Gotas: un solo objeto de líneas que baja en bucle delante de la cámara. */
+  _makeRain() {
+    const lines = [];
+    const H = 16;
+    for (let i = 0; i < 420; i++) {
+      const x = (Math.random() - 0.5) * 44;
+      const y = Math.random() * H;
+      const z = (Math.random() - 0.5) * 40;
+      const len = 0.5 + Math.random() * 0.6;
+      for (const up of [0, H]) lines.push([V3(x, y + up, z), V3(x + 0.07, y + up + len, z)]);
+    }
+    this.rain = BABYLON.MeshBuilder.CreateLineSystem('rain', { lines }, this.scene);
+    this.rain.color = new BABYLON.Color3(0.78, 0.86, 0.94);
+    this.rain.alpha = 0.3;
+    this.rain.isPickable = false;
+    this.rain.alwaysSelectAsActiveMesh = true;
+    this.rainDrop = H;
+  }
+
+  _updateRain(dt) {
+    const cam = this.scene.activeCamera;
+    if (!this.raining || !cam) return;
+    this.rainFall = ((this.rainFall || 0) + dt * 21) % this.rainDrop;
+    const f = cam.getForwardRay().direction;
+    this.rain.position.set(cam.position.x + f.x * 17, cam.position.y - 9 - this.rainFall, cam.position.z + f.z * 17);
+  }
+
+  /** El público se levanta un momento: ocasión, atajada, palo… */
+  excite(seconds) {
+    this.cheer = Math.max(this.cheer, seconds);
   }
 
   /** El público salta durante unos segundos. */
@@ -125,6 +164,8 @@ export class Stadium {
 
   /** Para teléfonos lentos: deja la mitad del público. */
   reduceDetail() {
+    this.lowDetail = true;
+    if (this.rain) this.rain.setEnabled(false);
     this.crowd.forEach((m, i) => { if (i % 2) m.setEnabled(false); });
   }
 
@@ -136,6 +177,7 @@ export class Stadium {
     this.phase = (this.phase || 0) + dt * speed;
     this.crowd.forEach((m, i) => { m.position.y = Math.abs(Math.sin(this.phase + i * 1.7)) * amp; });
     this._updateNet(dt);
+    this._updateRain(dt);
     this.boardTex.uOffset = (this.time * 0.012) % 1;
   }
 

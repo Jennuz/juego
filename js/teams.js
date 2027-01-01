@@ -49,6 +49,20 @@ export const TEAMS = [
   }
 ];
 
+// Apellidos inventados, en el orden de la plantilla. Tu equipo: medio, 2 defensas, 2 delanteros y portero.
+// Rivales: 2 defensas, medio, 2 delanteros y portero.
+const NAMES = {
+  you: ['VERA', 'ROJAS', 'PINO', 'LUNA', 'SOTO', 'ARCE'],
+  voltios: ['BRAVO', 'MEZA', 'RAYO', 'CHISPA', 'ORTIZ', 'CANO'],
+  laguna: ['RIVAS', 'PONCE', 'MAREA', 'DELMAR', 'ISLAS', 'FARO'],
+  glaciar: ['FROST', 'NIEVES', 'POLAR', 'ALBA', 'HIELO', 'MURO'],
+  coral: ['ARENAS', 'COSTA', 'BRISA', 'PALMA', 'SALAS', 'ROCA'],
+  nebulosa: ['ASTOR', 'ORION', 'COMETA', 'VEGA', 'SOLAR', 'ECLIPSE'],
+  brasas: ['FUEGO', 'CARBÓN', 'FLAMA', 'TORRES', 'VOLCÁN', 'CENIZA'],
+  titanio: ['HIERRO', 'ACERO', 'REY', 'CORONA', 'IMPERIO', 'ESCUDO']
+};
+export const nameOf = (id, idx) => (NAMES[id] && NAMES[id][idx]) || '';
+
 export const teamById = (id) => TEAMS.find((t) => t.id === id) || TEAMS[0];
 
 /** Cambia el amarillo de la carrocería por el color del equipo. Modifica los píxeles recibidos. */
