@@ -1,10 +1,10 @@
-import { MatchAI } from './ai.js';
+import { KICKABLE, MatchAI } from './ai.js';
 import { Stadium } from './stadium.js';
 import { RobotAnimator } from './animator.js';
 import { GameAudio } from './audio.js';
 import { Match } from './match.js';
 import { Replay } from './replay.js';
-import { recolor } from './teams.js';
+import { nameOf, recolor } from './teams.js';
 import { PlayerFactory, homeKitFor } from './players.js';
 
 export const MODEL_URLS = {
@@ -19,6 +19,7 @@ const CAMERA_VIEWS = {
   lejos: { height: 17.8, back: 30, ahead: 9, maxZ: 73.5 }
 };
 
+const LOB_TIME = 0.28; // mantener PASE este tiempo lo manda por arriba
 const CHARGE_TIME = 0.85; // segundos para cargar el tiro al máximo
 
 export class FootballGame {
@@ -73,7 +74,11 @@ export class FootballGame {
     this.replay = new Replay(this);
     this.match = new Match(this, this.audio);
 
-    this.controls.onPass = () => this.pressPass();
+    this.controls.onPass = () => this.passDown();
+    this.controls.onPassEnd = () => this.passUp();
+    this.passHold = null;
+    this.after = null; // efecto que se da justo después de patear
+    this.penAim = 0;
     this.controls.onShoot = () => this.shootDown();
     this.controls.onShootEnd = () => this.shootUp();
     this.controls.onSkill = (flick) => this.pressSkill(flick);
@@ -111,6 +116,7 @@ export class FootballGame {
   /** Hora del partido: luz, cielo y reflectores. */
   setTime(name) {
     this.stadium.setTime(name, this.hemi, this.sun);
+    this.audio.setRain(this.stadium.raining);
   }
 
   /** Aplica las mejoras y el uniforme de tu equipo. */
@@ -164,6 +170,8 @@ export class FootballGame {
   setDemo(on) {
     this.everyone.forEach((e) => e.ring.setEnabled(true));
     this.demo = on;
+    this.passHold = this.after = null;
+    this.ai.resetSquads();
     this.playerVel.set(0, 0, 0);
     this.ai.setHuman(!on);
     this.ai.kickoff(on && Math.random() > 0.5 ? 'away' : 'home');
@@ -386,6 +394,8 @@ export class FootballGame {
       this.playerVel.set(agent.vel.x, 0, agent.vel.z);
       return;
     }
+    if (type === 'shot') this.lastShooter = agent;
+    else if (type === 'passCompleted' || type === 'turnover') this.lastShooter = null;
     if (type === 'kick') {
       if (agent.ent.animator) agent.ent.animator.startKick();
       if (!this.demo) this.audio.kick(Math.hypot(this.ballVel.x, this.ballVel.z));
@@ -402,6 +412,7 @@ export class FootballGame {
       return;
     }
     if (type === 'cut') {
+      this.penAim = 0;
       // Corte de cámara: la jugada se reacomoda detrás de un fundido breve
       this.cameraCut = true;
       if (!this.demo) {
@@ -412,6 +423,18 @@ export class FootballGame {
     }
     if (!this.match || this.demo) return;
     this.match.onEvent(type, agent, extra);
+    if (type === 'duel') return;
+    if (type === 'foul') {
+      this.cancelCharge();
+      this.audio.whistle(1);
+      if (!home) this.audio.boo();
+      const fallen = extra.victim.ent.animator;
+      if (fallen && fallen.startFall) fallen.startFall();
+      const what = extra.penalty ? '¡PENAL!' : 'FALTA';
+      this.say(`${what} · ${home ? 'PARA EL RIVAL' : 'A TU FAVOR'}`);
+      if (extra.card) this.match.showCard(extra.card, this.nameOf(agent));
+      return;
+    }
     if (type === 'out') {
       this.cancelCharge();
       this.audio.whistle(1);
@@ -421,6 +444,7 @@ export class FootballGame {
     }
     if (type === 'save') {
       this.audio.gasp();
+      this.stadium.excite(1.4);
       this.say(home ? '¡ATAJÓ TU PORTERO!' : '¡ATAJÓ EL PORTERO RIVAL!');
     } else if (type === 'tackle') {
       this.audio.tackle();
@@ -594,9 +618,50 @@ export class FootballGame {
     return dir;
   }
 
+  /** Apellido del jugador. */
+  nameOf(agent) {
+    return nameOf(agent.team.name === 'home' ? 'you' : this.rival.id, agent.idx);
+  }
+
+  /** PASE: un toque va por abajo; mantenido, por arriba y más lejos. */
+  passDown() {
+    if (this.match.state !== 'play' || this.ai.out) return;
+    const r = this.ai.restart;
+    if (!this.ai.userCanKick() || (r && r.type === 'throw')) { this.pressPass(); return; }
+    this.cancelCharge();
+    this.passHold = { agent: this.ai.user, time: 0 };
+  }
+
+  passUp() {
+    const hold = this.passHold;
+    this.passHold = null;
+    if (hold && hold.agent === this.ai.user && this.ai.userCanKick()) this.pressPass();
+  }
+
+  _updatePassHold(dt) {
+    const hold = this.passHold;
+    if (!hold) return;
+    if (hold.agent !== this.ai.user || !this.ai.userCanKick()) { this.passHold = null; return; }
+    hold.time += dt;
+    if (hold.time < LOB_TIME) return;
+    this.passHold = null;
+    if (this._onSpot()) return;
+    this.lastKickTime = this.simTime;
+    const dir = this._kickDir();
+    if (this.ai.userLob(dir)) return;
+    this.ballVel.set(dir.x * 18, 8.5, dir.z * 18);
+    this.ai.userKicked(false);
+  }
+
+  /** ¿El usuario está por lanzar un penal? */
+  _onSpot() {
+    const r = this.ai.restart;
+    return !!r && r.type === 'penalty' && r.taker === this.ai.user;
+  }
+
   /** PASE con balón; PEDIR si lo tiene tu portero; CAMBIAR de jugador si no. */
   pressPass() {
-    if (this.match.state !== 'play' || this.ai.out) return;
+    if (this.match.state !== 'play' || this.ai.out || this.ai.duel || this._onSpot()) return;
     this.cancelCharge();
     if (this.ai.userCanKick()) {
       if (this.simTime - this.lastKickTime < 0.25) return;
@@ -622,7 +687,9 @@ export class FootballGame {
   /** Empieza a cargar el tiro (o hace lo que toque si no tienes el balón). */
   shootDown() {
     if (this.match.state !== 'play') return;
-    if (this.ai.restart || !this.ai.userCanKick()) { this.pressShoot(); return; }
+    const r = this.ai.restart;
+    if ((r && !KICKABLE.includes(r.type)) || !this.ai.userCanKick()) { this.pressShoot(); return; }
+    this.passHold = null;
     if (this.simTime - this.lastKickTime < 0.25) return;
     this.charge = { agent: this.ai.user, time: 0 };
   }
@@ -632,15 +699,17 @@ export class FootballGame {
     const power = Math.min(1, this.charge.time / CHARGE_TIME);
     const same = this.charge.agent === this.ai.user;
     this.cancelCharge();
-    if (same && this.ai.userCanKick()) this.pressShoot(power);
+    if (same && this.ai.userCanKick()) this.pressShoot(power, power < 0.24);
   }
 
   cancelCharge() {
     this.charge = null;
+    this.ai.charging = false;
     if (this.powerEl) this.powerEl.classList.remove('show');
   }
 
   _updateCharge(dt) {
+    this.ai.charging = !!this.charge;
     if (!this.charge) return;
     if (this.charge.agent !== this.ai.user || !this.ai.userCanKick()) { this.cancelCharge(); return; }
     this.charge.time += dt;
@@ -652,15 +721,17 @@ export class FootballGame {
   }
 
   /** TIRO con balón (charge de 0 a 1); CENTRO en un córner; BARRIDA si no lo tienes. */
-  pressShoot(charge = 0.55) {
+  pressShoot(charge = 0.55, tap = false) {
     if (this.match.state !== 'play' || this.ai.out) return;
-    if (this.ai.restart) {
-      if (this.ai.restart.taker !== this.ai.user) return;
+    const spot = this.ai.restart;
+    if (spot && spot.taker !== this.ai.user) return;
+    if (spot && !KICKABLE.includes(spot.type)) {
       if (this.ai.restart.type === 'corner') this.ai.cornerCross(this.ai.user, 0.03);
       else this.pressPass();
       return;
     }
     if (!this.ai.userCanKick()) {
+      if (this.ai.duel) return;
       if (this.ai.owner && this.ai.owner.team === this.ai.home) return;
       if (this.ai.userSlide()) this.audio.tackle();
       return;
@@ -671,14 +742,33 @@ export class FootballGame {
     const ball = this.ball.position;
     const dir = this._kickDir();
     const toGoal = 50 + ball.z;
+    this.after = { x: this._stickX(), t: 0.6 };
+    if (spot && spot.type === 'penalty') {
+      // El joystick elige el lado; pasarse de fuerza la hace imprecisa
+      const wild = 0.6 + Math.max(0, charge - 0.75) * 3.2;
+      const x = this.penAim * 3.1 + (Math.random() - 0.5) * 2 * wild;
+      const height = 0.3 + charge * 1.7 + Math.max(0, charge - 0.85) * 4 * Math.random();
+      this.ai._aimShot(x, -50, 21 + charge * 8, height);
+      this.after = null;
+      this.ai.userKicked(true);
+      return;
+    }
     // Más carga: más fuerte y más alto. Pasarse la manda por arriba
     const level = this.club ? this.club.levels.shot : 0; // mejora comprada
-    const power = (23 + charge * 12) * (1 + level * 0.015);
+    const power = ((spot ? 19 : 23) + charge * (spot ? 8 : 12)) * (1 + level * 0.015);
     let loft = 1.5 + charge * 5.5;
     const goalAng = Math.atan2(-ball.x, -toGoal);
     const ang = Math.atan2(dir.x, dir.z);
     const diff = Math.abs(Math.atan2(Math.sin(ang - goalAng), Math.cos(ang - goalAng)));
-    if (toGoal > 1 && toGoal < 34 && diff < 0.75) {
+    const near = toGoal > 1 && toGoal < (spot ? 38 : 34) && diff < 0.75;
+    if (near && tap && !spot && this.ai.canChip(this.ai.user)) {
+      const hit = dir.z < -0.05 ? ball.x + (dir.x / -dir.z) * toGoal : 0;
+      this.ai.chip(Math.max(-2.4, Math.min(2.4, hit)), -1, 0.08);
+      this.ai.userKicked(true);
+      this.say('¡LA PICÓ!');
+      return;
+    }
+    if (near) {
       // Ayuda de puntería: respeta el lado elegido, pero lo mete entre los palos
       const hit = dir.z < -0.05 ? ball.x + (dir.x / -dir.z) * toGoal : Math.sign(dir.x) * 9;
       const x = Math.max(-3.1, Math.min(3.1, hit)) + (Math.random() - 0.5) * (0.35 + toGoal * 0.04) * (0.7 + charge) * (1 - level * 0.07);
@@ -690,6 +780,26 @@ export class FootballGame {
     }
     this.ballVel.set(dir.x * power, loft, dir.z * power);
     this.ai.userKicked(true);
+  }
+
+  /** Joystick de mover, llevado al eje x de la cancha. */
+  _stickX() {
+    const { move } = this.controls;
+    return Math.hypot(move.x, move.y) > 0.3 ? this._cameraRelativeDir(move.x, move.y).x : 0;
+  }
+
+  /** Tras el tiro, mover el joystick hacia un lado le da efecto al balón. */
+  _updateAfterTouch(dt) {
+    const a = this.after;
+    if (!a) return;
+    a.t -= dt;
+    if (a.t <= 0 || this.ai.owner || this.ai.out || this.match.state !== 'play') { this.after = null; return; }
+    const { move } = this.controls;
+    if (Math.hypot(move.x, move.y) < 0.3) return;
+    const bend = Math.max(-1, Math.min(1, this._stickX() - a.x));
+    if (Math.abs(bend) < 0.25) return;
+    this.ballVel.x += bend * 15 * dt;
+    this.ball.rotation.y += bend * 20 * dt;
   }
 
   _kickDir() {
@@ -760,8 +870,14 @@ export class FootballGame {
       document.getElementById('padAim').classList.toggle('skill', skill);
     }
     const mine = this.ai.restart && this.ai.restart.taker === user && this.ai.restart.type;
-    this._label('lblPass', mine === 'throw' ? 'SACAR' : mine ? 'CORTO' : can ? 'PASE' : keeperHas ? 'PEDIR' : 'CAMBIAR');
-    this._label('lblShoot', mine === 'throw' ? 'SACAR' : mine ? 'CENTRO' : can || keeperHas ? 'TIRO' : 'BARRIDA');
+    const pen = this.demo ? '' : this._onSpot() ? 'pen-kick' : this.ai.duel || (this.ai.restart && this.ai.restart.type === 'penalty') ? 'pen-wait' : '';
+    if (pen !== this.penShown) {
+      document.body.classList.remove('pen-kick', 'pen-wait');
+      if (pen) document.body.classList.add(pen);
+      this.penShown = pen;
+    }
+    this._label('lblPass', mine === 'throw' ? 'SACAR' : mine === 'corner' ? 'CORTO' : can ? 'PASE' : keeperHas ? 'PEDIR' : 'CAMBIAR');
+    this._label('lblShoot', mine === 'throw' ? 'SACAR' : mine === 'corner' ? 'CENTRO' : can || keeperHas ? 'TIRO' : 'BARRIDA');
   }
 
   /** Los dos equipos formados en el centro, mirando a la cámara. */
@@ -792,11 +908,18 @@ export class FootballGame {
   }
 
   _goal(byHome) {
+    if (this.ai.duel) {
+      if (!this.ai.duel.over) this.stadium.celebrate();
+      this.ai.endDuel(true);
+      return;
+    }
     this.playerVel.set(0, 0, 0);
     this.stadium.celebrate();
     const touch = this.ai.lastTouch;
     const mine = touch && (touch.team.name === 'home') === byHome;
-    this.match.goal(byHome, mine ? touch : null);
+    // Si la desvió un defensor, el gol es de quien remató
+    const shooter = this.lastShooter && (this.lastShooter.team.name === 'home') === byHome ? this.lastShooter : null;
+    this.match.goal(byHome, mine ? touch : shooter);
     this.ai.owner = null;
   }
 
@@ -828,6 +951,9 @@ export class FootballGame {
       if (!this.demo) {
         this._updateUser(dt);
         this._updateCharge(dt);
+        this._updatePassHold(dt);
+        this._updateAfterTouch(dt);
+        this.audio.update(dt);
       }
       this.ai.update(dt);
     }
@@ -886,6 +1012,11 @@ export class FootballGame {
         0.07,
         this.ball.position.z + aimDir.z * 1.5
       );
+    } else if (!this.demo && this.ai.restart && this.ai.restart.taker === this.ai.user && KICKABLE.includes(this.ai.restart.type)) {
+      const yaw = this.player.rotation.y;
+      this.aimArrow.isVisible = true;
+      this.aimArrow.rotation.y = yaw;
+      this.aimArrow.position.set(p.x + Math.sin(yaw) * 1.9, 0.07, p.z + Math.cos(yaw) * 1.9);
     } else {
       this.aimArrow.isVisible = false;
     }
@@ -901,10 +1032,14 @@ export class FootballGame {
     if (this.ai.restart && this.ai.restart.taker === u) {
       // En un saque solo se elige la dirección
       const aim = this.controls.aim.active ? this._cameraRelativeDir(this.controls.aim.x, this.controls.aim.y) : move;
-      if (aim.length() > 0.3) this.player.rotation.y = Math.atan2(aim.x, aim.z);
+      if (this.ai.restart.type === 'penalty') {
+        if (aim.length() > 0.2) this.penAim = aim.x;
+        this.player.rotation.y = Math.PI - Math.atan(this.penAim * 0.31);
+      } else if (aim.length() > 0.3) this.player.rotation.y = Math.atan2(aim.x, aim.z);
       this.playerVel.set(0, 0, 0);
       return;
     }
+    if (this.ai.duel) { this.playerVel.set(0, 0, 0); return; }
     const hasBall = this.ai.owner === u;
     // Sprint: siempre a fondo, aunque el joystick esté a medio recorrido
     const sprint = this.controls.sprinting && move.length() > 0.2;
@@ -960,10 +1095,15 @@ export class FootballGame {
         v.z *= -0.6;
         if (ax >= 3.52) v.x += Math.sign(p.x) * (ax - 3.66) * 20;
         this.audio.post();
+        this.audio.gasp();
+        this.stadium.excite(1.6);
         this.say('¡AL PALO!');
       } else if (inside) {
         this._goal(side < 0);
-      } else this.ai.ballOut(false);
+      } else {
+        if (ax < 7 && p.y < 6 && Math.abs(v.z) > 12 && !this.demo) { this.audio.gasp(); this.stadium.excite(1.1); }
+        this.ai.ballOut(false);
+      }
     } else if (Math.abs(p.z) > LINE && ax < 3.8 && p.y < 2.5) {
       // Balón por fuera de la red: no puede entrar por el costado
       p.x = Math.sign(p.x || 1) * 3.8;
@@ -1019,6 +1159,25 @@ export class FootballGame {
     if (r && r.type === 'throw' && !this.demo) {
       pos.x = r.x * 0.45;
       look.x = r.x * 0.62;
+    }
+    if (!this.demo && this.match.state === 'play') {
+      if (r && r.type === 'penalty') { this.penTeam = r.taker.team; this.penUntil = this.simTime + 0.9; }
+      const pen = this.ai.duel ? this.ai.duel.team : this.simTime < (this.penUntil || 0) ? this.penTeam : null;
+      if (pen) {
+        // Penal: detrás del que patea, o detrás de tu portero si patea el rival
+        pos = pen.human ? new BABYLON.Vector3(1.6, 3.1, -30) : new BABYLON.Vector3(0, 3.5, 56.5);
+        look = pen.human ? new BABYLON.Vector3(0, 1.1, -48) : new BABYLON.Vector3(0, 1, 41);
+        rate = 8;
+      } else if (r && r.type === 'freekick' && r.taker.team.human) {
+        const d = Math.hypot(r.x, r.z + 50);
+        if (d < 42) {
+          const bx = r.x / d;
+          const bz = (r.z + 50) / d;
+          pos = new BABYLON.Vector3(r.x + bx * 9.5, 4.6, r.z + bz * 9.5);
+          look = new BABYLON.Vector3(r.x - bx * 12, 1, r.z - bz * 12);
+          rate = 8;
+        }
+      }
     }
     if (this.cameraCut) {
       this.cameraCut = false;

@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Football Match">
   <link rel="manifest" href="manifest.json">
-  <title>Football Match — Prototype 0.12</title>
+  <title>Football Match — Prototype 0.13</title>
   <link rel="stylesheet" href="css/main.css">
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
@@ -42,6 +42,7 @@
 
   <div class="hint" id="hint"></div>
   <div id="banner"></div>
+  <div id="card"><i></i><span></span></div>
   <div id="power"><i></i></div>
   <div id="replayTag">● REPETICIÓN <small>TOCA PARA SALTAR</small></div>
   <div id="introCard"><b id="introName"></b><span id="introTag"></span></div>
@@ -78,9 +79,11 @@
       <div id="overlayStats"></div>
       <div id="bracket"></div>
       <div id="club"></div>
+      <div id="league"></div>
       <div class="main-actions">
         <button class="play" id="btnPlay" type="button">AMISTOSO</button>
         <button class="play alt" id="btnCup" type="button">TORNEO</button>
+        <button class="play alt" id="btnLeague" type="button">LIGA</button>
         <button class="play alt" id="btnClub" type="button">MI EQUIPO</button>
       </div>
       <div class="options">
@@ -97,8 +100,8 @@
         <button class="mini-btn" id="btnNewCup" type="button" hidden>EMPEZAR DE NUEVO</button>
         <button class="mini-btn" id="btnQuit" type="button" hidden>SALIR AL MENÚ</button>
       </div>
-      <div class="version">PROTOTYPE 0.12</div>
-      <p class="keys">TECLADO · WASD O FLECHAS: MOVER · J: PASE O CAMBIAR · K: TIRO (MANTENER PARA MÁS FUERZA) O BARRIDA · L: REGATE · SHIFT: SPRINT · ESC: PAUSA</p>
+      <div class="version">PROTOTYPE 0.13</div>
+      <p class="keys">TECLADO · WASD O FLECHAS: MOVER · J: PASE (MANTENER: POR ARRIBA) O CAMBIAR · K: TIRO (MANTENER PARA MÁS FUERZA) O BARRIDA · L: REGATE · SHIFT: SPRINT · ESC: PAUSA</p>
     </div>
   </div>
 

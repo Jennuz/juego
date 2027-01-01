@@ -1,4 +1,4 @@
-const CACHE_NAME = 'football-match-v0.12.0';
+const CACHE_NAME = 'football-match-v0.13.0';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const ASSETS = [
   './js/controls.js',
   './js/cup.js',
   './js/game.js',
+  './js/league.js',
   './js/main.js',
   './js/match.js',
   './js/players.js',

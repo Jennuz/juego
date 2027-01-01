@@ -7,7 +7,8 @@ export class TouchControls {
     this.sprintLock = false; // fijado con un toque
     this.sprintKey = false; // tecla Shift
 
-    this.onPass = null;
+    this.onPass = null; // al apretar PASE
+    this.onPassEnd = null; // al soltarlo
     this.onShoot = null; // al apretar TIRO
     this.onShootEnd = null; // al soltarlo
 
@@ -136,6 +137,7 @@ export class TouchControls {
     });
     window.addEventListener('keyup', (e) => {
       if (held.delete(e.code)) apply();
+      else if (e.code === 'KeyJ' || e.code === 'KeyZ') this.onPassEnd && this.onPassEnd();
       else if (['KeyK', 'KeyX', 'Space'].includes(e.code)) this.onShootEnd && this.onShootEnd();
       else if (e.code.startsWith('Shift')) { this.sprintKey = false; this._syncSprint(); }
     });
@@ -149,26 +151,14 @@ export class TouchControls {
     const btnShoot = document.getElementById('btnShoot');
     const btnSprint = document.getElementById('btnSprint');
 
-    const bindTap = (el, fn) => {
-      if (!el) return;
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        el.classList.add('active');
-        if (fn) fn();
-      });
-      ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
-        el.addEventListener(ev, () => el.classList.remove('active'));
-      });
-    };
-
-    bindTap(btnPass, () => this.onPass && this.onPass());
-    if (btnShoot) this._initShoot(btnShoot);
+    if (btnPass) this._initHold(btnPass, () => this.onPass && this.onPass(), () => this.onPassEnd && this.onPassEnd());
+    if (btnShoot) this._initHold(btnShoot, () => this.onShoot && this.onShoot(), () => this.onShootEnd && this.onShootEnd());
 
     if (btnSprint) this._initSprint(btnSprint);
   }
 
-  /** TIRO se mantiene para cargar potencia y se suelta para disparar. */
-  _initShoot(btn) {
+  /** Botón que distingue apretar y soltar: TIRO carga potencia, PASE mantenido va por arriba. */
+  _initHold(btn, down, up) {
     let pointer = null;
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -176,13 +166,13 @@ export class TouchControls {
       pointer = e.pointerId;
       try { btn.setPointerCapture(pointer); } catch { /* el puntero ya no existe */ }
       btn.classList.add('active');
-      if (this.onShoot) this.onShoot();
+      down();
     });
     const release = (e) => {
       if (e.pointerId !== pointer) return;
       pointer = null;
       btn.classList.remove('active');
-      if (this.onShootEnd) this.onShootEnd();
+      up();
     };
     for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(ev, release);
     window.addEventListener('blur', () => { pointer = null; btn.classList.remove('active'); });
