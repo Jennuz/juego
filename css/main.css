@@ -59,20 +59,7 @@ button { touch-action: manipulation; }
   gap: 5px;
 }
 
-.brand {
-  font-size: 10px;
-  letter-spacing: .2em;
-  font-weight: 900;
-  color: var(--lime);
-  text-shadow: 0 2px 8px #000;
-}
-
-.subtitle {
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
-  font-size: 8px;
-  color: #d2ddd6;
-  letter-spacing: .12em;
-}
+.version { margin-top: 10px; font-size: 9px; letter-spacing: .12em; color: #a9b7af; }
 
 .mini-btn {
   pointer-events: auto;
@@ -467,6 +454,46 @@ button { touch-action: manipulation; }
 }
 .action em, .action span { pointer-events: none; }
 .action em { font-style: normal; font-size: 16px; line-height: 1.1; margin-bottom: 1px; }
+
+/* Controles de vidrio: se ve la cancha a través. La zona que se toca no cambia. */
+body:not([data-buttons="solidos"]) .pad-base {
+  background: rgba(8,18,14,.08);
+  border-color: rgba(255,255,255,.34);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body:not([data-buttons="solidos"]) .pad-base::before,
+body:not([data-buttons="solidos"]) .pad-base::after,
+body:not([data-buttons="solidos"]) .pad-label { display: none; }
+body:not([data-buttons="solidos"]) .stick {
+  background: rgba(255,255,255,.2);
+  border-color: rgba(255,255,255,.6);
+  box-shadow: none;
+}
+body:not([data-buttons="solidos"]) .aim-stick { background: rgba(56,189,248,.22); border-color: rgba(150,220,255,.65); }
+body:not([data-buttons="solidos"]) .action {
+  background: rgba(7,18,14,.16);
+  border-color: rgba(255,255,255,.42);
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.6);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body:not([data-buttons="solidos"]) .action.primary { background: rgba(200,255,69,.16); border-color: rgba(200,255,69,.75); }
+body:not([data-buttons="solidos"]) .action em { opacity: .85; }
+body:not([data-buttons="solidos"]) .action.active { background: rgba(255,255,255,.3); }
+body:not([data-buttons="solidos"]) #btnSprint.locked { background: rgba(56,189,248,.45); border-color: #fff; }
+body[data-buttons="minimos"] :is(.pad, .action:not(.active):not(.locked)) { opacity: .45; }
+body:not([data-buttons="solidos"]) .topbar :is(.status, #btnPause) {
+  background: rgba(5,13,11,.3);
+  border-color: transparent;
+  text-shadow: 0 1px 3px rgba(0,0,0,.9);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body:not([data-buttons="solidos"]) .status small { color: #e5eee8; }
 
 #loading {
   position: fixed;

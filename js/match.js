@@ -5,6 +5,7 @@ import { HOME_NAME, TEAMS, teamById } from './teams.js';
 
 const LENGTHS = [2, 4, 6]; // minutos reales de todo el partido
 const GOAL_TIME = 3;
+const BUTTONS = { suaves: 'TRANSPARENTES', minimos: 'CASI INVISIBLES', solidos: 'SÓLIDOS' };
 const STRENGTH = { facil: 0, normal: 1, dificil: 2 };
 const CAMERAS = { cerca: 'CERCA', media: 'AMPLIA', lejos: 'MUY AMPLIA' };
 
@@ -37,6 +38,14 @@ export class Match {
       this.look = this.look === 'robots' ? 'futbolistas' : 'robots';
       save('fm-look', this.look);
       this.game.setLook(this.look);
+      this._options();
+    });
+    this.buttons = load('fm-buttons', 'suaves');
+    if (!BUTTONS[this.buttons]) this.buttons = 'suaves';
+    this._bind('optButtons', () => {
+      const all = Object.keys(BUTTONS);
+      this.buttons = all[(all.indexOf(this.buttons) + 1) % all.length];
+      save('fm-buttons', this.buttons);
       this._options();
     });
     this.mode = 'friendly';
@@ -102,6 +111,8 @@ export class Match {
 
   _options() {
     $('optLevel').textContent = `NIVEL: ${DIFFICULTIES[this.level].label}`;
+    document.body.dataset.buttons = this.buttons;
+    $('optButtons').textContent = `BOTONES: ${BUTTONS[this.buttons]}`;
     $('optLook').textContent = `JUGADORES: ${this.look.toUpperCase()}`;
     $('optRival').textContent = `RIVAL: ${this.rival.name} · ${this.rival.tag}`;
     $('optLength').textContent = `DURACIÓN: ${this.length} MIN`;
@@ -145,7 +156,7 @@ export class Match {
     $('bracket').innerHTML = cup ? this.cup.html() : '';
     $('overlay').classList.toggle('cup', cup);
     $('overlay').classList.toggle('stats', !!stats);
-    $('optCamera').hidden = $('optSound').hidden = cup || this.state === 'over';
+    $('optCamera').hidden = $('optSound').hidden = $('optButtons').hidden = cup || this.state === 'over';
     $('btnCup').hidden = !menu;
     $('optLook').hidden = !menu;
     $('btnCup').textContent = this.cup.active ? `TORNEO · ${this.cup.roundName}` : 'TORNEO';
