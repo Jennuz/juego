@@ -66,6 +66,7 @@ html, body {
 }
 
 .subtitle {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
   font-size: 8px;
   color: #d2ddd6;
   letter-spacing: .12em;
