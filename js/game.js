@@ -6,6 +6,7 @@ import { Match } from './match.js';
 import { Replay } from './replay.js';
 import { HOME_NAME, nameOf, recolor } from './teams.js';
 import { PlayerFactory, REFEREE, homeKitFor, lookOf } from './players.js';
+import { RADIUS, addCurl, aim, curlSpin, step, turn } from './ball.js';
 import { Commentary } from './commentary.js';
 import { Referee } from './referee.js';
 
@@ -50,7 +51,8 @@ export class FootballGame {
     this.lastKickTime = -1;
     this.playerVel = new BABYLON.Vector3(0, 0, 0);
     this.ballVel = new BABYLON.Vector3(0, 0, 0);
-    this.ballRadius = 0.28;
+    this.ballSpin = new BABYLON.Vector3(0, 0, 0);
+    this.ballRadius = RADIUS;
     this.fieldHalfW = 34;
     this.fieldHalfL = 50;
 
@@ -243,32 +245,44 @@ export class FootballGame {
     this.shadowGenerator.blurKernel = 12;
   }
 
+  /** Los 32 gajos de siempre: 12 pentágonos negros, 20 hexágonos blancos y sus costuras. */
   _createBallTexture() {
-    const tex = new BABYLON.DynamicTexture('ballTex', { width: 256, height: 256 }, this.scene, true);
+    const W = 512;
+    const H = 256;
+    const tex = new BABYLON.DynamicTexture('ballTex', { width: W, height: H }, this.scene, true);
     const ctx = tex.getContext();
-    ctx.fillStyle = '#f8f9f4';
-    ctx.fillRect(0, 0, 256, 256);
-
-    ctx.fillStyle = '#14181c';
-    const pentagon = (cx, cy, r) => {
-      ctx.beginPath();
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
-        const px = cx + Math.cos(a) * r;
-        const py = cy + Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+    const image = ctx.createImageData(W, H);
+    const g = (1 + Math.sqrt(5)) / 2;
+    const unit = (v) => { const n = Math.hypot(...v); return v.map((x) => x / n); };
+    const black = [];
+    for (const a of [-1, 1]) for (const b of [-g, g]) black.push(unit([0, a, b]), unit([a, b, 0]), unit([b, 0, a]));
+    const white = [];
+    for (const a of [-1, 1]) {
+      for (const b of [-1, 1]) {
+        for (const c of [-1, 1]) white.push(unit([a, b, c]));
+        white.push(unit([0, a / g, b * g]), unit([a / g, b * g, 0]), unit([b * g, 0, a / g]));
       }
-      ctx.closePath();
-      ctx.fill();
-    };
-
-    pentagon(128, 128, 34);
-    pentagon(42, 62, 22);
-    pentagon(214, 62, 22);
-    pentagon(42, 194, 22);
-    pentagon(214, 194, 22);
+    }
+    for (let y = 0; y < H; y++) {
+      const lat = (y / H) * Math.PI;
+      for (let x = 0; x < W; x++) {
+        const lon = (x / W) * Math.PI * 2;
+        const p = [Math.sin(lat) * Math.cos(lon), Math.cos(lat), Math.sin(lat) * Math.sin(lon)];
+        const near = (list, k) => list.map((c) => (c[0] * p[0] + c[1] * p[1] + c[2] * p[2]) * k).sort((i, j) => j - i);
+        // Los planos de los pentágonos quedan un poco más lejos del centro que los de los hexágonos
+        const five = near(black, 1)[0] / 0.9393;
+        const six = near(white, 1 / 0.9149);
+        const seam = Math.min(Math.abs(five - six[0]), five > six[0] ? 1 : six[0] - six[1]);
+        const line = Math.min(1, seam / 0.012);
+        const base = five > six[0] ? [22, 25, 30] : [247, 248, 244];
+        const i = (y * W + x) * 4;
+        for (let c = 0; c < 3; c++) image.data[i + c] = base[c] * (0.35 + 0.65 * line);
+        image.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(image, 0, 0);
     tex.update();
+    tex.anisotropicFilteringLevel = 4;
     return tex;
   }
 
@@ -325,7 +339,10 @@ export class FootballGame {
       legs.push(leg);
     }
 
-    const ring = BABYLON.MeshBuilder.CreateDisc(`${name}_ring`, { radius: 0.78, tessellation: 24 }, this.scene);
+    // Aro en el césped: solo se ve en quien juegas y en quien recibe
+    const circle = (r) => Array.from({ length: 33 }, (_, i) => new BABYLON.Vector3(Math.cos(i * Math.PI / 16) * r, Math.sin(i * Math.PI / 16) * r, 0));
+    const ring = BABYLON.MeshBuilder.CreateRibbon(`${name}_ring`, { pathArray: [circle(0.56), circle(0.8)], sideOrientation: BABYLON.Mesh.DOUBLESIDE }, this.scene);
+    ring.isVisible = false;
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.04;
     ring.parent = root;
@@ -400,6 +417,7 @@ export class FootballGame {
     this.ai = new MatchAI({
       ball: this.ball,
       ballVel: this.ballVel,
+      ballSpin: this.ballSpin,
       ballRadius: this.ballRadius,
       home: [
         { ent: this.playerEntity, role: 'MF', x: 0, u: -8, user: true },
@@ -603,6 +621,7 @@ export class FootballGame {
       const speed = Math.hypot(a.vel.x, a.vel.z);
       const yaw = a.ent.root.rotation.y;
       const forward = speed > 0.3 ? (a.vel.x * Math.sin(yaw) + a.vel.z * Math.cos(yaw)) / speed : 1;
+      const side = speed > 0.3 ? (a.vel.x * Math.cos(yaw) - a.vel.z * Math.sin(yaw)) / speed : 0;
       const spin = yaw - (a.ent.lastYaw ?? yaw);
       const turn = Math.atan2(Math.sin(spin), Math.cos(spin));
       a.ent.lastYaw = yaw;
@@ -610,6 +629,7 @@ export class FootballGame {
       anim.update(dt, {
         speed,
         forward,
+        side,
         turn: dt > 0 ? turn / dt / 5 : 0,
         look: party || this.match.state === 'intro' || a === this.ai.owner ? 0 : this._lookAngle(a),
         sliding: a.sliding > 0,
@@ -715,6 +735,7 @@ export class FootballGame {
   _buildBall() {
     this.ball = BABYLON.MeshBuilder.CreateSphere('ball', { diameter: this.ballRadius * 2, segments: 24 }, this.scene);
     this.ball.position.set(0, this.ballRadius, 8);
+    this.ball.rotationQuaternion = BABYLON.Quaternion.Identity();
 
     const ballMat = new BABYLON.StandardMaterial('ballMat', this.scene);
     ballMat.diffuseTexture = this._createBallTexture();
@@ -800,7 +821,8 @@ export class FootballGame {
     this.lastKickTime = this.simTime;
     const dir = this._kickDir();
     if (this.ai.userLob(dir)) return;
-    this.ballVel.set(dir.x * 18, 8.5, dir.z * 18);
+    this.ballVel.set(dir.x * 18, 7.6, dir.z * 18);
+    this.ai._backspin(22);
     this.ai.userKicked(false);
   }
 
@@ -819,7 +841,8 @@ export class FootballGame {
       this.lastKickTime = this.simTime;
       const dir = this._kickDir();
       if (this.ai.userPass(dir)) return;
-      this.ballVel.set(dir.x * 17.5, 1.8, dir.z * 17.5);
+      this.ballVel.set(dir.x * 15, 1.4, dir.z * 15);
+      this.ai._backspin(-50);
       this.ai.userKicked(false);
     } else if (!this.ai.callForPass()) {
       this.ai.switchPlayer();
@@ -907,7 +930,7 @@ export class FootballGame {
     // Más carga: más fuerte y más alto. Pasarse la manda por arriba
     const level = this.club ? this.club.levels.shot : 0; // mejora comprada
     const power = ((spot ? 19 : 23) + charge * (spot ? 8 : 12)) * (1 + level * 0.015);
-    let loft = 1.5 + charge * 5.5;
+    const loft = 1.4 + charge * 4.8;
     const goalAng = Math.atan2(-ball.x, -toGoal);
     const ang = Math.atan2(dir.x, dir.z);
     const diff = Math.abs(Math.atan2(Math.sin(ang - goalAng), Math.cos(ang - goalAng)));
@@ -924,12 +947,17 @@ export class FootballGame {
       const hit = dir.z < -0.05 ? ball.x + (dir.x / -dir.z) * toGoal : Math.sign(dir.x) * 9;
       const x = Math.max(-3.1, Math.min(3.1, hit)) + (Math.random() - 0.5) * (0.35 + toGoal * 0.04) * (0.7 + charge) * (1 - level * 0.07);
       dir.set(x - ball.x, 0, -toGoal);
-      const t = dir.length() / (power * 0.94);
       const height = 0.35 + charge * 1.5 + Math.random() * 0.35 + (charge > 0.9 ? 0.4 + Math.random() * 1.2 : 0);
-      loft = Math.max(1.2, Math.min(8, (height - ball.y + 6.9 * t * t) / t));
-      dir.normalize();
+      // A media fuerza la coloca con rosca: sale abierta y se cierra hacia el palo. Con todo, va derecha
+      const placed = Math.max(0, 1 - Math.abs(charge - 0.45) / 0.35);
+      const cross = Math.max(-1, Math.min(1, (x - ball.x) / 6));
+      this.ai._spin(curlSpin(-cross * (2 + placed * 6), (-power * toGoal) / dir.length()));
+      const v = aim(ball, { x, y: height, z: -50 }, power, this.ballSpin);
+      this.ballVel.set(v.x, v.y, v.z);
+    } else {
+      this.ballVel.set(dir.x * power, loft, dir.z * power);
+      this.ai._backspin(10);
     }
-    this.ballVel.set(dir.x * power, loft, dir.z * power);
     this.ai.userKicked(true);
   }
 
@@ -949,8 +977,8 @@ export class FootballGame {
     if (Math.hypot(move.x, move.y) < 0.3) return;
     const bend = Math.max(-1, Math.min(1, this._stickX() - a.x));
     if (Math.abs(bend) < 0.25) return;
-    this.ballVel.x += bend * 15 * dt;
-    this.ball.rotation.y += bend * 20 * dt;
+    // El efecto queda en el giro del balón, que sigue curvando hasta que lo pierde
+    addCurl(this.ballSpin, bend * 26 * dt, this.ballVel.z);
   }
 
   _kickDir() {
@@ -1005,8 +1033,28 @@ export class FootballGame {
     this.perf = null;
     this._setResolution();
     this.scene.shadowsEnabled = !light;
+    this._setFinish(!light);
     this.stadium.setLight(light);
     this.spots.setEnabled(light);
+  }
+
+  /** Acabado de la versión PC: viñeta suave y sombras nítidas. En el teléfono no se paga. */
+  _setFinish(rich) {
+    const image = this.scene.imageProcessingConfiguration;
+    image.exposure = rich ? 1.08 : 1;
+    image.vignetteEnabled = rich;
+    image.vignetteWeight = 0.7;
+    image.vignetteColor.set(0, 0, 0, 0);
+    if (!rich || this.sharp) return;
+    this.sharp = true;
+    const s = this.shadowGenerator;
+    s.mapSize = 2048;
+    s.usePercentageCloserFiltering = true;
+    s.filteringQuality = BABYLON.ShadowGenerator.QUALITY_MEDIUM;
+    this.sun.autoCalcShadowZBounds = true;
+    s.bias = 0.003;
+    s.normalBias = 0.01;
+    s.darkness = 0;
   }
 
   /** Mancha suave bajo cada jugador y el balón: sin sombras parecerían flotar. Se dibujan todas juntas. */
@@ -1109,6 +1157,7 @@ export class FootballGame {
       ent.ringMat.emissiveColor.set(r, g, b);
       ent.ringMat.alpha = alpha;
       ent.ring.scaling.setAll(size);
+      ent.ring.isVisible = look !== 'off';
     }
     for (const a of this.ai.agents) {
       if (a.ent.usingGlb) continue;
@@ -1229,27 +1278,8 @@ export class FootballGame {
 
     // 3. Física balón
     const prevBallZ = this.ball.position.z;
-    this.ball.position.addInPlace(this.ballVel.scale(dt));
-    this.ball.rotation.x += this.ballVel.z * dt * 1.8;
-    this.ball.rotation.z -= this.ballVel.x * dt * 1.8;
-
-    this.ballVel.y -= 13.8 * dt;
-
-    if (this.ball.position.y < this.ballRadius) {
-      this.ball.position.y = this.ballRadius;
-      if (this.ballVel.y < -0.5) {
-        this.ballVel.y *= -0.52;
-      } else {
-        this.ballVel.y = 0;
-      }
-      const groundFriction = Math.pow(0.28, dt);
-      this.ballVel.x *= groundFriction;
-      this.ballVel.z *= groundFriction;
-    } else {
-      const airDrag = Math.pow(0.84, dt);
-      this.ballVel.x *= airDrag;
-      this.ballVel.z *= airDrag;
-    }
+    step(this.ball.position, this.ballVel, this.ballSpin, dt);
+    turn(this.ball.rotationQuaternion, this.ballSpin, dt);
 
     // Vallas: detienen el balón cuando ya salió del campo
     const p = this.ball.position;
@@ -1376,12 +1406,31 @@ export class FootballGame {
       return;
     }
     if (!this.ai.out && !this.ai.restart && Math.abs(prevZ) <= LINE && Math.abs(p.z) > LINE) {
-      const inside = ax < 3.52 && p.y < 2.34;
+      const inside = ax < 3.55 && p.y < 2.36;
       const frame = !inside && ax < 3.86 && p.y < 2.64;
       if (frame) {
+        // Rebota según por qué lado del caño le pegó: puede salir, cruzarse o meterse
+        const post = ax >= 3.52;
+        const off = Math.max(-0.95, Math.min(0.95, post ? (ax - 3.69) / 0.2 : (p.y - 2.49) / 0.2));
+        const nz = -side * Math.sqrt(1 - off * off);
+        const nx = post ? off * Math.sign(p.x) : 0;
+        const ny = post ? 0 : off;
+        const hit = Math.min(0, v.x * nx + v.y * ny + v.z * nz);
+        v.x -= 1.65 * hit * nx;
+        v.y -= 1.65 * hit * ny;
+        v.z -= 1.65 * hit * nz;
+        this.ballSpin.scaleInPlace(0.3);
+        if (v.z * side > 0) {
+          if (off < 0) {
+            // ¡Palo y gol!
+            if (post) p.x = Math.sign(p.x) * 3.4; else p.y = 2.2;
+            this.audio.post();
+            this._goal(side < 0);
+            return;
+          }
+          v.z = -side * Math.max(2, Math.abs(v.z) * 0.3);
+        }
         p.z = side * (LINE - 0.05);
-        v.z *= -0.6;
-        if (ax >= 3.52) v.x += Math.sign(p.x) * (ax - 3.66) * 20;
         this.audio.post();
         this.audio.ooh();
         this.stadium.excite(1.6);
