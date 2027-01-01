@@ -1,8 +1,10 @@
-import { MatchAI, DIFFICULTIES } from './ai.js';
+import { MatchAI } from './ai.js';
 import { Stadium } from './stadium.js';
 import { RobotAnimator } from './animator.js';
 import { GameAudio } from './audio.js';
 import { Match } from './match.js';
+import { Replay } from './replay.js';
+import { recolor } from './teams.js';
 
 export const MODEL_URLS = {
   home: new URL('../assets/team-home.glb', import.meta.url).href,
@@ -67,6 +69,7 @@ export class FootballGame {
     this._setupCamera();
     this._setupAI();
     this.audio = new GameAudio();
+    this.replay = new Replay(this);
     this.match = new Match(this, this.audio);
 
     this.controls.onPass = () => this.pressPass();
@@ -93,6 +96,41 @@ export class FootballGame {
     this.scoreHome = home;
     this.scoreAway = away;
     this.scoreEl.textContent = `${home} — ${away}`;
+  }
+
+  /** Viste al equipo visitante y a su hinchada. */
+  setRival(team) {
+    if (this.rival === team) return;
+    this.rival = team;
+    this.stadium.setAwayFans(team.fans);
+    this._paintRival();
+  }
+
+  async _paintRival() {
+    const team = this.rival;
+    const mats = [...this.opponents, this.keeper].map((e) => e.skin).filter(Boolean);
+    if (!team || !mats.length) return; // se pinta al terminar de cargar los modelos
+    try {
+      if (!this.basePaint) {
+        const tex = mats[0].albedoTexture;
+        const { width, height } = tex.getSize();
+        this.basePaint = { tex, width, height, px: new Uint8Array(await tex.readPixels()) };
+      }
+      const { tex, width, height, px } = this.basePaint;
+      if (this.rival !== team) return;
+      let next = tex;
+      if (team.hue !== undefined) {
+        next = BABYLON.RawTexture.CreateRGBATexture(recolor(px.slice(), team), width, height, this.scene, true, false, BABYLON.Texture.TRILINEAR_SAMPLINGMODE);
+        next.wrapU = tex.wrapU;
+        next.wrapV = tex.wrapV;
+        next.coordinatesIndex = tex.coordinatesIndex;
+      }
+      for (const m of mats) m.albedoTexture = next;
+      if (this.paint && this.paint !== tex) this.paint.dispose();
+      this.paint = next;
+    } catch (err) {
+      console.warn('No se pudo pintar el equipo rival:', err);
+    }
   }
 
   /** Partido de exhibición (las dos IA) detrás del menú. */
@@ -393,7 +431,10 @@ export class FootballGame {
     // Escala relativa: el nodo raíz glTF trae un eje invertido que hay que conservar
     modelRoot.scaling.scaleInPlace(scale);
 
+    entity.glbPivot = pivot;
     entity.animator = new RobotAnimator(modelRoot, pivot, longLegs);
+    const skin = modelRoot.getChildMeshes(false).find((m) => m.material && m.material.albedoTexture);
+    entity.skin = skin ? skin.material : null;
 
     modelRoot.getChildMeshes(false).forEach((m) => {
       this.shadowGenerator.addShadowCaster(m);
@@ -438,6 +479,7 @@ export class FootballGame {
       loadTeam(MODEL_URLS.away, [...this.opponents, this.keeper], 'RIVAL')
     ]);
 
+    this._paintRival();
     if (okHome && okAway) {
       this.modelsReady = true;
     } else if (okHome || okAway) {
@@ -661,6 +703,12 @@ export class FootballGame {
   }
 
   _update(dt) {
+    if (this.match.state === 'replay') {
+      if (!this.replay.step(dt)) this.match.endReplay();
+      this.stadium.update(dt);
+      this._updateCamera(dt);
+      return;
+    }
     if (!this.match.update(dt)) {
       this.stadium.update(dt);
       return;
@@ -738,6 +786,7 @@ export class FootballGame {
     }
 
     this._updateCamera(dt);
+    if (!this.demo && this.match.recording) this.replay.record(dt);
   }
 
   _updateUser(dt) {
@@ -844,6 +893,10 @@ export class FootballGame {
     // Al esprintar se abre un poco el plano, para sentir la velocidad
     const fov = !this.demo && !star && this.ai.user.sprinting ? 0.82 : 0.75;
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 5);
+    if (this.match.state === 'replay') {
+      ({ pos, look } = this.replay.camera());
+      rate = 6;
+    }
     const r = this.ai.restart;
     if (r && r.type === 'corner' && !this.demo) {
       // En los córners la cámara abre hacia el área

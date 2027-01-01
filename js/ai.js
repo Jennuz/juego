@@ -13,6 +13,21 @@ export const DIFFICULTIES = {
   dificil: { label: 'DIFÍCIL', speed: 1.1, react: 0.14, error: 0.03, tackle: 0.6, keeper: 5.4, reach: 1.25 }
 };
 
+const LEVELS = Object.values(DIFFICULTIES);
+
+/** Habilidad continua: 0 = fácil, 1 = normal, 2 = difícil (admite intermedios y algo más). */
+export function skillAt(strength) {
+  const s = Math.max(0, Math.min(2.3, strength));
+  const i = Math.min(1, Math.floor(s));
+  const mix = {};
+  for (const k of ['speed', 'react', 'error', 'tackle', 'keeper', 'reach']) {
+    mix[k] = LEVELS[i][k] + (LEVELS[i + 1][k] - LEVELS[i][k]) * (s - i);
+  }
+  return mix;
+}
+
+const STYLE = { line: 0, wide: 1, press: 1, pass: 0, dribble: 0, shoot: 0 };
+
 const MATES = { speed: 0.97, react: 0.28, error: 0.06, tackle: 0.4, keeper: 4.9, reach: 1.25 };
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -46,7 +61,7 @@ export class MatchAI {
   }
 
   _makeTeam(name, dir, specs, skill) {
-    const team = { name, dir, skill, agents: [] };
+    const team = { name, dir, skill, style: STYLE, agents: [] };
     team.agents = specs.map(({ ent, role, x, u, user }) => ({
       ent, role, team, user: !!user,
       pos: ent.root.position,
@@ -61,8 +76,9 @@ export class MatchAI {
     return team;
   }
 
-  setDifficulty(key) {
-    this.away.skill = DIFFICULTIES[key] || DIFFICULTIES.normal;
+  setRival(strength, style) {
+    this.away.skill = skillAt(strength);
+    this.away.style = { ...STYLE, ...style };
   }
 
   /** Coloca a todos en su campo y entrega el saque a un equipo. */
@@ -688,7 +704,7 @@ export class MatchAI {
       if (userPressing) jobs.set(near[0], 'cover');
       else {
         jobs.set(near[0], 'press');
-        if (near[1]) jobs.set(near[1], 'cover');
+        if (near[1]) jobs.set(near[1], team.style.press > 1 && hyp(near[1].pos, this.ball) < 12 ? 'press' : 'cover');
       }
     }
 
@@ -729,8 +745,8 @@ export class MatchAI {
   _formation(a, attacking) {
     const dir = a.team.dir;
     const ballU = this.ball.z * dir;
-    const u = a.base.u * 0.75 + ballU * 0.62 + (attacking ? 7 : -5);
-    const x = a.base.x * (attacking ? 1.25 : 0.75) + this.ball.x * (attacking ? 0.2 : 0.38);
+    const u = a.base.u * 0.75 + ballU * 0.62 + (attacking ? 7 : -5) + a.team.style.line;
+    const x = a.base.x * a.team.style.wide * (attacking ? 1.25 : 0.75) + this.ball.x * (attacking ? 0.2 : 0.38);
     const maxU = a.role === 'DF' ? 12 : 43;
     return { x: clamp(x, -31, 31), z: clamp(u, -44, maxU) * dir };
   }
@@ -1020,11 +1036,11 @@ export class MatchAI {
       if (decideNow) {
         const pressure = this._nearest(a.pos, a.team.rival.agents);
         const shot = this._bestShot(a);
-        if (shot && shot.quality > (pressure < 2.5 ? 0.24 : 0.36)) return this._shoot(a, shot);
+        if (shot && shot.quality > (pressure < 2.5 ? 0.24 : 0.36) - a.team.style.shoot) return this._shoot(a, shot);
 
         const pass = this._bestPass(a);
         const urge = (pressure < 3.5 ? 0.1 : 0) + Math.min(a.carryTime, 4) * 0.025;
-        if (pass && pass.safety > 0.35 && pass.score + urge > dribble.score) {
+        if (pass && pass.safety > 0.35 && pass.score + urge + a.team.style.pass > dribble.score + a.team.style.dribble) {
           return this._pass(a, pass, a.team.skill.error);
         }
         // Acorralado cerca del arco propio: despeje

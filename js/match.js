@@ -1,8 +1,11 @@
 // Reglas del partido y pantallas: menú, tiempos, pausa, gol, final y estadísticas.
 import { DIFFICULTIES } from './ai.js';
+import { Cup } from './cup.js';
+import { HOME_NAME, TEAMS, teamById } from './teams.js';
 
 const LENGTHS = [2, 4, 6]; // minutos reales de todo el partido
-const GOAL_TIME = 3.4;
+const GOAL_TIME = 3;
+const STRENGTH = { facil: 0, normal: 1, dificil: 2 };
 const CAMERAS = { cerca: 'CERCA', media: 'AMPLIA', lejos: 'MUY AMPLIA' };
 
 const load = (key, fallback) => {
@@ -27,7 +30,21 @@ export class Match {
     this.camera = load('fm-camera', 'media');
     if (!CAMERAS[this.camera]) this.camera = 'media';
 
+    this.cup = new Cup();
+    this.mode = 'friendly';
+    this.rival = teamById(load('fm-rival', 'voltios'));
+
     this._bind('btnPlay', () => this._primary());
+    this._bind('btnCup', () => this.openCup());
+    this._bind('btnNewCup', () => { this.cup.start(this.level); this.openCup(); });
+    this._bind('optRival', () => {
+      this.rival = TEAMS[(TEAMS.indexOf(this.rival) + 1) % TEAMS.length];
+      save('fm-rival', this.rival.id);
+      this._options();
+    });
+    const skip = () => { if (this.state === 'replay' && this.game.replay.at - this.game.replay.frames[0].t > 0.15) this.endReplay(); };
+    window.addEventListener('pointerdown', skip);
+    window.addEventListener('keydown', (e) => { if (!e.repeat && ['Space', 'Enter', 'KeyJ', 'KeyK'].includes(e.code)) skip(); });
     this._bind('btnQuit', () => this.toMenu());
     this._bind('btnCenter', () => { this.game.resetBallToCenter(); this.resume(); });
     this._bind('btnPause', () => this.pause());
@@ -76,20 +93,35 @@ export class Match {
   }
 
   _options() {
-    $('optLevel').textContent = `RIVAL: ${DIFFICULTIES[this.level].label}`;
+    $('optLevel').textContent = `NIVEL: ${DIFFICULTIES[this.level].label}`;
+    $('optRival').textContent = `RIVAL: ${this.rival.name} · ${this.rival.tag}`;
     $('optLength').textContent = `DURACIÓN: ${this.length} MIN`;
     $('optCamera').textContent = `CÁMARA: ${CAMERAS[this.camera]}`;
     $('optSound').textContent = `SONIDO: ${this.sound ? 'SÍ' : 'NO'}`;
-    this.game.ai.setDifficulty(this.state === 'menu' ? 'normal' : this.level);
+    // En el torneo cada ronda es un poco más difícil que la anterior
+    const inCup = this.mode === 'cup' && this.cup.data;
+    const team = inCup ? this.cup.rival : this.rival;
+    const base = STRENGTH[inCup ? this.cup.data.level : this.level] + (team.bonus || 0);
+    this.foe = team;
+    this.game.setRival(team);
+    this.game.ai.setRival(this.state === 'menu' ? 1 : base + (inCup ? this.cup.round * 0.2 - 0.1 : 0), team.style);
+    $('nameAway').textContent = team.name;
     this.audio.setEnabled(this.sound && this.state !== 'paused');
   }
 
   get overlayOpen() {
-    return ['menu', 'paused', 'half', 'over'].includes(this.state);
+    return ['menu', 'paused', 'half', 'over', 'cup'].includes(this.state);
   }
 
   _primary() {
-    if (this.state === 'menu' || this.state === 'over') this.start();
+    if (this.state === 'menu') { this.mode = 'friendly'; this.start(); }
+    else if (this.state === 'cup') {
+      if (this.cup.active) this.start();
+      else { this.cup.start(this.level); this.openCup(); }
+    } else if (this.state === 'over') {
+      if (this.mode === 'cup') this.openCup();
+      else this.start();
+    }
     else if (this.state === 'paused') this.resume();
     else if (this.state === 'half') this._secondHalf();
   }
@@ -99,7 +131,19 @@ export class Match {
     $('overlayText').textContent = text;
     $('btnPlay').textContent = button;
     $('overlayStats').innerHTML = stats ? this._statsHtml() : '';
-    $('btnQuit').hidden = this.state === 'menu';
+    const menu = this.state === 'menu';
+    const cup = this.state === 'cup';
+    $('bracket').innerHTML = cup ? this.cup.html() : '';
+    $('overlay').classList.toggle('cup', cup);
+    $('overlay').classList.toggle('stats', !!stats);
+    $('optCamera').hidden = $('optSound').hidden = cup || this.state === 'over';
+    $('btnCup').hidden = !menu;
+    $('btnCup').textContent = this.cup.active ? `TORNEO · ${this.cup.roundName}` : 'TORNEO';
+    $('btnNewCup').hidden = !(cup && this.cup.active);
+    $('optRival').hidden = !(menu || (this.state === 'over' && this.mode === 'friendly'));
+    $('optLevel').hidden = this.mode === 'cup' && !menu && !(cup && !this.cup.active);
+    $('confetti').innerHTML = '';
+    $('btnQuit').hidden = menu;
     $('btnCenter').hidden = this.state !== 'paused';
     $('optLength').hidden = this.state === 'paused' || this.state === 'half';
     $('overlay').classList.add('open');
@@ -137,6 +181,7 @@ export class Match {
 
   toMenu() {
     this.state = 'menu';
+    this.mode = 'friendly';
     this._clearGoal();
     this._newStats();
     this.half = 1;
@@ -146,12 +191,40 @@ export class Match {
     this._clock();
     const [w, d, l] = this._record();
     const played = w + d + l;
-    this._show('FOOTBALL MATCH', played ? `HISTORIAL · ${w} G · ${d} E · ${l} P` : 'ROBOTS · 6 CONTRA 6', 'JUGAR', false);
+    const cups = Number(load('fm-trophies', 0)) || 0;
+    const record = played ? `HISTORIAL · ${w} G · ${d} E · ${l} P` : 'ROBOTS · 6 CONTRA 6';
+    this._show('FOOTBALL MATCH', cups ? `🏆 ${cups} · ${record}` : record, 'AMISTOSO', false);
+  }
+
+  /** Cuadro del torneo. */
+  openCup() {
+    if (this.state !== 'over' && this.state !== 'menu' && this.state !== 'cup') return;
+    if (!this.cup.data || (this.cup.data.over && this.state === 'menu')) this.cup.start(this.level);
+    this.state = 'cup';
+    this.mode = 'cup';
+    if (this.cup.active) {
+      const r = this.cup.rival;
+      const level = DIFFICULTIES[this.cup.data.level].label;
+      this._show('TORNEO', `${this.cup.roundName} · ${level} · ${r.name}: ${r.tag}`, `JUGAR CONTRA ${r.name}`, false);
+    } else {
+      const won = this.cup.data.champion === 'you';
+      this._show(won ? '¡CAMPEÓN!' : 'ELIMINADO', won ? `${HOME_NAME} GANÓ EL TORNEO` : `TE GANÓ ${this.cup.rival.name}`, 'NUEVO TORNEO', false);
+      if (won) this._confetti();
+    }
+  }
+
+  _confetti() {
+    const colors = ['#c8ff45', '#38bdf8', '#ffc62e', '#ff4b33', '#ffffff'];
+    $('confetti').innerHTML = Array.from({ length: 70 }, (_, i) => {
+      const s = `left:${Math.random() * 100}%;background:${colors[i % 5]};animation-delay:${(-Math.random() * 4).toFixed(2)}s;animation-duration:${(2.6 + Math.random() * 2).toFixed(2)}s`;
+      return `<i style="${s}"></i>`;
+    }).join('');
   }
 
   _clearGoal() {
     this.demoGoal = false;
     this.scorer = null;
+    document.body.classList.remove('replay');
     $('banner').className = '';
   }
 
@@ -167,7 +240,9 @@ export class Match {
     this._hide();
     this._clock();
     this.audio.whistle(1);
-    this.game.say('¡EMPIEZA EL PARTIDO!');
+    this.game.replay.clear();
+    this.game.say(`${this.mode === 'cup' ? this.cup.roundName : 'AMISTOSO'} · CONTRA ${this.foe.name}`);
+    $('matchKind').textContent = this.mode === 'cup' ? this.cup.roundName : 'AMISTOSO';
   }
 
   _secondHalf() {
@@ -177,15 +252,15 @@ export class Match {
     this.game.ai.kickoff('away');
     this._hide();
     this.audio.whistle(1);
-    this.game.say('SEGUNDO TIEMPO · SACA EL RIVAL');
+    this.game.say(`SEGUNDO TIEMPO · SACA ${this.foe.name}`);
   }
 
   pause() {
-    if (this.state !== 'play' && this.state !== 'goal') return;
+    if (!['play', 'goal', 'replay'].includes(this.state)) return;
     this.game.cancelCharge();
     this.before = this.state;
     this.state = 'paused';
-    this._show('PAUSA', `LOCAL ${this.game.scoreHome} — ${this.game.scoreAway} VISITA`, 'SEGUIR', false);
+    this._show('PAUSA', this._scoreLine(), 'SEGUIR', false);
   }
 
   resume() {
@@ -203,8 +278,44 @@ export class Match {
     this.game.setScore(this.game.scoreHome + (byHome ? 1 : 0), this.game.scoreAway + (byHome ? 0 : 1));
     this.audio.goal(byHome);
     const banner = $('banner');
-    banner.textContent = byHome ? '¡GOOOL!' : 'GOL RIVAL';
+    banner.textContent = byHome ? '¡GOOOL!' : `GOL DE ${this.foe.name}`;
     banner.className = byHome ? 'show' : 'show rival';
+  }
+
+  _startReplay() {
+    $('banner').className = '';
+    if (!this.game.replay.begin()) { this._afterGoal(); return; }
+    this.state = 'replay';
+    this.game.cameraCut = true;
+    document.body.classList.add('replay');
+  }
+
+  endReplay() {
+    if (this.state !== 'replay') return;
+    document.body.classList.remove('replay');
+    this.game.cameraCut = true;
+    this._afterGoal();
+  }
+
+  _afterGoal() {
+    this.game.replay.clear();
+    this.demoGoal = false;
+    $('banner').className = '';
+    if (this.half === 3) { this._finish(); return; } // gol de oro
+    this.game.ai.kickoff(this.scoredHome ? 'away' : 'home');
+    if (this.state === 'menu') return;
+    this.state = 'play';
+    this.audio.whistle(1);
+    this.game.say(this.scoredHome ? `SACA ${this.foe.name}` : 'SACAS TÚ');
+  }
+
+  _goldenGoal() {
+    this.half = 3;
+    this.time = 0;
+    this.game.replay.clear();
+    this.game.ai.kickoff(Math.random() < 0.5 ? 'home' : 'away');
+    this.audio.whistle(2);
+    this.game.say('EMPATE · EL PRÓXIMO GOL GANA');
   }
 
   _finish() {
@@ -214,8 +325,24 @@ export class Match {
     save('fm-record', rec.join(','));
     this.state = 'over';
     this.audio.whistle(3);
-    const title = h > a ? '¡GANASTE!' : h === a ? 'EMPATE' : 'PERDISTE';
-    this._show(title, `LOCAL ${h} — ${a} VISITA`, 'REVANCHA', true);
+    let title = h > a ? '¡GANASTE!' : h === a ? 'EMPATE' : 'PERDISTE';
+    if (this.mode === 'cup') {
+      const round = this.cup.roundName;
+      const result = this.cup.report(h, a);
+      if (result === 'champion') {
+        save('fm-trophies', (Number(load('fm-trophies', 0)) || 0) + 1);
+        this.audio.goal(true);
+      }
+      title = result === 'out' ? 'ELIMINADO' : result === 'champion' ? '¡CAMPEÓN!' : round === 'CUARTOS' ? '¡A LA SEMIFINAL!' : '¡A LA FINAL!';
+      this._show(title, this._scoreLine(), 'VER TORNEO', true);
+      if (result === 'champion') this._confetti();
+      return;
+    }
+    this._show(title, this._scoreLine(), 'REVANCHA', true);
+  }
+
+  _scoreLine() {
+    return `${HOME_NAME} ${this.game.scoreHome} — ${this.game.scoreAway} ${this.foe.name}`;
   }
 
   _record() {
@@ -224,6 +351,10 @@ export class Match {
   }
 
   _clock() {
+    if (this.half === 3) {
+      if (this.clockText !== 'GOL DE ORO') $('clock').textContent = this.clockText = 'GOL DE ORO';
+      return;
+    }
     const halfLen = this.length * 30;
     const min = Math.min(45, (this.time / halfLen) * 45) + (this.half - 1) * 45;
     const m = Math.floor(min);
@@ -255,12 +386,14 @@ export class Match {
       // No corta una jugada con el balón en vuelo hacia el arco
       const halfLen = this.length * 30;
       const shooting = !ai.owner && Math.hypot(this.game.ballVel.x, this.game.ballVel.z) > 15;
-      if (this.time >= halfLen && (!shooting || this.time > halfLen + 4)) {
-        if (this.half === 2) this._finish();
-        else {
+      if (this.half < 3 && this.time >= halfLen && (!shooting || this.time > halfLen + 4)) {
+        if (this.half === 2) {
+          if (this.mode === 'cup' && this.game.scoreHome === this.game.scoreAway) { this._goldenGoal(); return true; }
+          this._finish();
+        } else {
           this.state = 'half';
           this.audio.whistle(2);
-          this._show('DESCANSO', `LOCAL ${this.game.scoreHome} — ${this.game.scoreAway} VISITA`, 'SEGUNDO TIEMPO', true);
+          this._show('DESCANSO', this._scoreLine(), 'SEGUNDO TIEMPO', true);
         }
         return false;
       }
@@ -269,18 +402,17 @@ export class Match {
     if (this.state === 'goal' || this.demoGoal) {
       this.goalTimer -= dt;
       if (this.goalTimer <= 0) {
-        this.demoGoal = false;
-        $('banner').className = '';
-        this.game.ai.kickoff(this.scoredHome ? 'away' : 'home');
-        if (this.state === 'goal') {
-          this.state = 'play';
-          this.audio.whistle(1);
-          this.game.say(this.scoredHome ? 'SACA EL RIVAL' : 'SACAS TÚ');
-        }
+        if (this.state === 'goal') this._startReplay();
+        else this._afterGoal();
       }
       return true;
     }
     return this.state === 'menu';
+  }
+
+  /** La repetición necesita la jugada, no todo el festejo. */
+  get recording() {
+    return this.state === 'play' || (this.state === 'goal' && this.goalTimer > GOAL_TIME - 0.7);
   }
 
   get celebrating() {
