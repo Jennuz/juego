@@ -1,6 +1,6 @@
 export const MODEL_URLS = {
-  home: 'https://github.com/Jennuz/juego/releases/download/bodies/pixellabs-glb-3393.glb',
-  away: 'https://github.com/Jennuz/juego/releases/download/bodies/pixellabs-glb-3347.glb'
+  home: new URL('../assets/team-home.glb', import.meta.url).href,
+  away: new URL('../assets/team-away.glb', import.meta.url).href
 };
 
 export class FootballGame {
@@ -452,7 +452,13 @@ export class FootballGame {
     entity.placeholder.setEnabled(false);
     entity.usingGlb = true;
 
-    modelRoot.parent = entity.root;
+    // Nodo intermedio para el balanceo, sin tocar la orientación propia del modelo
+    const pivot = new BABYLON.TransformNode(`${entity.name}_pivot`, this.scene);
+    pivot.parent = entity.root;
+    entity.glbPivot = pivot;
+    entity.lastPos = entity.root.position.clone();
+
+    modelRoot.parent = pivot;
     modelRoot.position.set(0, 0, 0);
 
     // Normaliza la altura a ~1.85m
@@ -466,7 +472,8 @@ export class FootballGame {
     });
     const height = Math.max(0.01, maxY - minY);
     const scale = 1.85 / height;
-    modelRoot.scaling.setAll(scale);
+    // Escala relativa: el nodo raíz glTF trae un eje invertido que hay que conservar
+    modelRoot.scaling.scaleInPlace(scale);
 
     // Si el modelo trae animaciones, reproduce la primera en bucle
     if (clone.animationGroups && clone.animationGroups.length > 0) {
@@ -476,6 +483,27 @@ export class FootballGame {
     modelRoot.getChildMeshes(false).forEach((m) => {
       this.shadowGenerator.addShadowCaster(m);
     });
+  }
+
+  // Los modelos no tienen esqueleto: simula la carrera con rebote, vaivén e inclinación
+  _updateGlbSway(dt) {
+    if (dt <= 0) return;
+    for (const ent of [this.playerEntity, ...this.teammates, ...this.opponents, this.keeper]) {
+      if (!ent.glbPivot) continue;
+      const pos = ent.root.position;
+      const speed = Math.hypot(pos.x - ent.lastPos.x, pos.z - ent.lastPos.z) / dt;
+      ent.lastPos.copyFrom(pos);
+
+      const target = Math.min(1, speed / 7);
+      ent.swayAmount = BABYLON.Scalar.Lerp(ent.swayAmount || 0, target, Math.min(1, dt * 8));
+      ent.swayPhase = (ent.swayPhase || 0) + dt * (6 + ent.swayAmount * 6);
+
+      const swing = Math.sin(ent.swayPhase);
+      ent.glbPivot.position.y = Math.abs(swing) * 0.07 * ent.swayAmount;
+      ent.glbPivot.rotation.z = swing * 0.07 * ent.swayAmount;
+      // El portero se mueve de lado, así que no se inclina hacia adelante
+      ent.glbPivot.rotation.x = ent === this.keeper ? 0 : 0.12 * ent.swayAmount;
+    }
   }
 
   async loadTeamModels() {
@@ -488,7 +516,7 @@ export class FootballGame {
         entities.forEach((ent) => this._attachContainerToEntity(container, ent));
         return true;
       } catch (err) {
-        console.warn(`No se pudo cargar modelo ${label} (CORS o red):`, err);
+        console.warn(`No se pudo cargar modelo ${label} (archivo o red):`, err);
         return false;
       }
     };
@@ -503,7 +531,7 @@ export class FootballGame {
     } else if (okHome || okAway) {
       this._setHint('CARGADO UN EQUIPO 3D · EL OTRO USA PROVISIONAL');
     } else {
-      this._setHint('IZQ: MOVER · DER: APUNTAR (CORS BLOQUEÓ .GLB EXTERNO)');
+      this._setHint('IZQ: MOVER · DER: APUNTAR (MODELOS 3D NO DISPONIBLES)');
     }
   }
 
@@ -780,6 +808,7 @@ export class FootballGame {
 
     // 3. IA
     this._updateAI(dt);
+    this._updateGlbSway(dt);
 
     // 4. Física balón
     this.ball.position.addInPlace(this.ballVel.scale(dt));
