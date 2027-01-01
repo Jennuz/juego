@@ -31,16 +31,13 @@ export class FootballGame {
 
     this.engine = new BABYLON.Engine(canvas, true, {
       preserveDrawingBuffer: false,
-      stencil: false,
-      powerPreference: 'high-performance'
+      stencil: false
     });
 
-    const dpr = window.devicePixelRatio || 1;
-    if (dpr > 2) {
-      this.engine.setHardwareScalingLevel(2 / dpr);
-    }
+    this._setResolution();
 
     this.scene = new BABYLON.Scene(this.engine);
+    this.scene.skipPointerMovePicking = true; // nadie toca objetos 3D: no buscarlos
     this.scene.clearColor = new BABYLON.Color4(0.70, 0.82, 0.88, 1.0);
     this.scene.fogMode = BABYLON.Scene.FOGMODE_LINEAR;
     this.scene.fogColor = new BABYLON.Color3(0.70, 0.82, 0.88);
@@ -963,30 +960,74 @@ export class FootballGame {
   }
 
   start() {
+    let last = performance.now();
     this.engine.runRenderLoop(() => {
-      const dt = Math.min(this.engine.getDeltaTime() / 1000, 0.033);
-      this._update(dt);
-      this.scene.render();
-      this._watchPerformance();
+      const now = performance.now();
+      const fps = this._targetFps(now);
+      // Margen de 4 ms: la pantalla nunca avisa en el instante exacto
+      if (now - last < 1000 / fps - 4) return;
+      const dt = Math.min((now - last) / 1000, 0.034);
+      last = now;
+      this.frame(fps < 10 ? 0 : dt);
+      this._watchPerformance(now);
     });
   }
 
-  // Si el teléfono no alcanza ~27 fps de forma sostenida, baja el detalle por pasos
-  _watchPerformance() {
-    const now = performance.now();
-    if (!this.perf) this.perf = { from: now + 6000, frames: 0, level: 0 };
+  /** Un cuadro. Con cuadros largos la física avanza en dos pasos: se juega igual a 30 que a 60. */
+  frame(dt) {
+    const steps = dt > 0.024 ? 2 : 1;
+    for (let i = 0; i < steps; i++) this._update(dt / steps);
+    this.scene.render();
+  }
+
+  /** Cuadros por segundo que valen la pena ahora: dibujar de más solo calienta el teléfono. */
+  _targetFps(now) {
+    const { state } = this.match;
+    if (state !== this.fpsState) { this.fpsState = state; this.fpsSince = now; }
+    const full = this.cool || this.slow ? 30 : 60;
+    const fps = state === 'play' || state === 'goal' ? full
+      : state === 'menu' || state === 'intro' || state === 'replay' ? 30
+        : now - this.fpsSince < 1500 ? 30 : 4; // pausa y pantallas quietas
+    // A 60 las sombras se recalculan cuadro por medio
+    const rate = fps > 30 ? 2 : 1;
+    if (rate !== this.shadowRate) {
+      this.shadowRate = rate;
+      this.shadowGenerator.getShadowMap().refreshRate = rate;
+    }
+    return fps;
+  }
+
+  /** Modo fresco: 30 cuadros y menos resolución, para días de calor o poca batería. */
+  setCool(on) {
+    this.cool = on;
+    this.slow = false;
+    this.perf = null;
+    this._setResolution();
+  }
+
+  _setResolution() {
+    const dpr = window.devicePixelRatio || 1;
+    // Un iPhone (3x) dibuja a 1,5 veces el tamaño de la página; en modo fresco, a 1,25
+    const level = (dpr > 2 ? 2 / dpr : 1) * (this.cool ? 1.2 : 1) * (this.blurry || 1);
+    if (Math.abs(level - this.engine.getHardwareScalingLevel()) > 1e-3) this.engine.setHardwareScalingLevel(level);
+  }
+
+  // Si el teléfono no da abasto (o se calentó), primero baja a 30 cuadros parejos y después el detalle
+  _watchPerformance(now) {
+    if (!this.perf) this.perf = { from: now + 6000, frames: 0 };
     const p = this.perf;
-    if (p.level >= 2 || now < p.from) return;
+    if (this.match.state !== 'play') { p.from = now + 1000; p.frames = 0; return; }
+    if (now < p.from) return;
     if (document.hidden || now - p.from > 8000) { p.from = now; p.frames = 0; return; }
     p.frames += 1;
     if (now - p.from < 4000) return;
     const fps = (p.frames * 1000) / (now - p.from);
     p.from = now;
     p.frames = 0;
-    if (fps >= 27) return;
-    p.level += 1;
-    if (p.level === 1) this.stadium.reduceDetail();
-    else this.engine.setHardwareScalingLevel(this.engine.getHardwareScalingLevel() * 1.35);
+    if (!this.cool && !this.slow) { if (fps < 46) this.slow = true; return; }
+    if (fps >= 25 || this.blurry) return;
+    if (!this.stadium.lowDetail) this.stadium.reduceDetail();
+    else { this.blurry = 1.35; this._setResolution(); }
   }
 
   /** Nombre y energía de quien controlas, y aviso si alguien no da más. */
