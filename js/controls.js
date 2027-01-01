@@ -6,8 +6,6 @@ export class TouchControls {
 
     this.onPass = null;
     this.onShoot = null;
-    this.onResetBall = null;
-    this.onLevel = null;
 
     this._initJoystick('padMove', 'stickMove', 42, (vec) => {
       this.move.x = vec.x;
@@ -21,6 +19,7 @@ export class TouchControls {
     });
 
     this._initButtons();
+    this._initKeyboard();
   }
 
   _initJoystick(padId, stickId, maxRadius, callback) {
@@ -88,11 +87,50 @@ export class TouchControls {
     });
   }
 
+  _initKeyboard() {
+    const axis = {
+      KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1],
+      KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0]
+    };
+    const held = new Set();
+    const apply = () => {
+      let x = 0;
+      let y = 0;
+      for (const k of held) { x += axis[k][0]; y += axis[k][1]; }
+      x = Math.sign(x);
+      y = Math.sign(y);
+      const len = Math.hypot(x, y) || 1;
+      this.move.x = x / len;
+      this.move.y = y / len;
+    };
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (axis[e.code]) {
+        e.preventDefault();
+        held.add(e.code);
+        apply();
+      } else if (e.code.startsWith('Shift')) this.sprinting = true;
+      else if (e.repeat) return;
+      else if (e.code === 'KeyJ' || e.code === 'KeyZ') this.onPass && this.onPass();
+      else if (e.code === 'KeyK' || e.code === 'KeyX' || e.code === 'Space') {
+        e.preventDefault();
+        if (this.onShoot) this.onShoot();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (held.delete(e.code)) apply();
+      else if (e.code.startsWith('Shift')) this.sprinting = false;
+    });
+    window.addEventListener('blur', () => {
+      if (held.size) { held.clear(); apply(); }
+      this.sprinting = false;
+    });
+  }
+
   _initButtons() {
     const btnPass = document.getElementById('btnPass');
     const btnShoot = document.getElementById('btnShoot');
     const btnSprint = document.getElementById('btnSprint');
-    const btnResetBall = document.getElementById('btnResetBall');
 
     const bindTap = (el, fn) => {
       if (!el) return;
@@ -108,8 +146,6 @@ export class TouchControls {
 
     bindTap(btnPass, () => this.onPass && this.onPass());
     bindTap(btnShoot, () => this.onShoot && this.onShoot());
-    bindTap(document.getElementById('btnLevel'), () => this.onLevel && this.onLevel());
-    bindTap(btnResetBall, () => this.onResetBall && this.onResetBall());
 
     if (btnSprint) {
       btnSprint.addEventListener('pointerdown', (e) => {

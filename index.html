@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Football Match">
   <link rel="manifest" href="manifest.json">
-  <title>Football Match — Prototype 0.5</title>
+  <title>Football Match — Prototype 0.6</title>
   <link rel="stylesheet" href="css/main.css">
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
@@ -27,23 +27,23 @@
   <div class="topbar">
     <div class="brand-wrap">
       <div class="brand">FM // BABYLON ENGINE</div>
-      <div class="subtitle">PROTOTYPE 0.5 · BROADCAST3D</div>
-      <button class="mini-btn" id="btnResetBall" type="button">BALÓN AL CENTRO</button>
-      <button class="mini-btn" id="btnLevel" type="button">RIVAL: NORMAL</button>
+      <div class="subtitle">PROTOTYPE 0.6 · BROADCAST3D</div>
+      <button class="mini-btn" id="btnPause" type="button">❚❚ PAUSA</button>
     </div>
 
     <div class="status">
-      <small>AMISTOSO · DEMO</small>
+      <small>AMISTOSO</small>
       <div class="score">
         <span>LOCAL</span>
         <b id="score">0 — 0</b>
         <span>VISITA</span>
       </div>
-      <small id="clock">00:00</small>
+      <small id="clock">1T 00:00</small>
     </div>
   </div>
 
-  <div class="hint" id="hint">IZQ: MOVER · DER: APUNTAR · PASA A TUS COMPAÑEROS</div>
+  <div class="hint" id="hint"></div>
+  <div id="banner"></div>
 
   <div class="bottom">
     <div class="pad" id="padMove">
@@ -54,9 +54,9 @@
 
     <div class="right-cluster">
       <div class="actions">
-        <button class="action" id="btnPass" type="button"><em>➤</em>PASE</button>
+        <button class="action" id="btnPass" type="button"><em>➤</em><span id="lblPass">PASE</span></button>
         <button class="action" id="btnSprint" type="button"><em>»</em>SPRINT</button>
-        <button class="action primary" id="btnShoot" type="button"><em>⚽</em>TIRO</button>
+        <button class="action primary" id="btnShoot" type="button"><em>⚽</em><span id="lblShoot">TIRO</span></button>
       </div>
 
       <div class="pad pad-aim" id="padAim">
@@ -64,6 +64,23 @@
         <div class="pad-label">APUNTAR</div>
         <div class="stick aim-stick" id="stickAim"></div>
       </div>
+    </div>
+  </div>
+
+  <div id="overlay">
+    <div class="panel">
+      <h1 id="overlayTitle">FOOTBALL MATCH</h1>
+      <p id="overlayText"></p>
+      <div id="overlayStats"></div>
+      <button class="play" id="btnPlay" type="button">JUGAR</button>
+      <div class="options">
+        <button class="mini-btn" id="optLevel" type="button"></button>
+        <button class="mini-btn" id="optLength" type="button"></button>
+        <button class="mini-btn" id="optSound" type="button"></button>
+        <button class="mini-btn" id="btnCenter" type="button" hidden>BALÓN AL CENTRO</button>
+        <button class="mini-btn" id="btnQuit" type="button" hidden>SALIR AL MENÚ</button>
+      </div>
+      <p class="keys">TECLADO · WASD O FLECHAS: MOVER · J: PASE O CAMBIAR · K: TIRO O BARRIDA · SHIFT: SPRINT · ESC: PAUSA</p>
     </div>
   </div>
 
