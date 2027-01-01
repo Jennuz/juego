@@ -1,8 +1,8 @@
 // Física del balón: aire, efecto, botes y rodadura. La usan el juego y la IA, así ambos ven lo mismo.
 // Unidades: metros, segundos y radianes. p posición, v velocidad, w giro (como vector).
 
-export const RADIUS = 0.21;
-export const GRAVITY = 11; // 9,8 llevado a la escala de los jugadores, que miden un 13 % más
+export const RADIUS = 0.17; // el real mide 0,11: se agranda un poco para seguirlo en el teléfono
+export const GRAVITY = 9.81;
 const DRAG = 0.0125; // roce del aire, crece con el cuadrado de la velocidad
 const MAGNUS = 0.0062; // cuánto curva el giro
 const SPIN_DECAY = 0.35;

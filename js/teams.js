@@ -49,6 +49,52 @@ export const TEAMS = [
   }
 ];
 
+// Rivales de SEGUNDA en el modo carrera. El más fuerte va al final.
+export const SECOND = [
+  {
+    id: 'puerto', name: 'PUERTO', color: '#3b82c4', tag: 'ENTUSIASTAS', hue: 210, sat: 0.8, val: 1,
+    kit: { shirt: '#2f6fb0', trim: '#f4f4f2', shorts: '#f4f4f2', socks: '#2f6fb0', number: '#ffffff', pattern: 'stripes', boots: '#ffffff' },
+    fans: ['#3b82c4', '#f2f2f2', '#3b82c4', '#1b3c5e'],
+    style: {}
+  },
+  {
+    id: 'vina', name: 'LA VIÑA', color: '#8e2f5c', tag: 'TOQUE CORTO', hue: 330, sat: 0.8, val: 0.7,
+    kit: { shirt: '#7c2450', trim: '#e9d9b0', shorts: '#e9d9b0', socks: '#7c2450', number: '#ffffff', pattern: 'band', boots: '#e9d9b0' },
+    fans: ['#8e2f5c', '#e9d9b0', '#8e2f5c', '#3c1428'],
+    style: { pass: 0.05, line: 1 }
+  },
+  {
+    id: 'bosque', name: 'BOSQUE', color: '#1f9d55', tag: 'DEFENSA CERRADA', hue: 145, sat: 0.85, val: 0.8,
+    kit: { shirt: '#0f6b3a', trim: '#f4f4f2', shorts: '#0b2f1c', socks: '#f4f4f2', number: '#ffffff', pattern: 'halves', boots: '#ffe14a' },
+    fans: ['#1f9d55', '#f2f2f2', '#1f9d55', '#0b2f1c'],
+    style: { line: -8, wide: 0.85 }
+  },
+  {
+    id: 'salar', name: 'SALAR', color: '#e8e2d2', tag: 'JUEGO DIRECTO', hue: 40, sat: 0.15, val: 1.2,
+    kit: { shirt: '#ece6d6', trim: '#d9772b', shorts: '#d9772b', socks: '#ece6d6', number: '#a34d10', pattern: 'hoops', boots: '#1b1b1b' },
+    fans: ['#e8e2d2', '#d9772b', '#e8e2d2', '#8a4a1c'],
+    style: { shoot: 0.06, dribble: 0.03 }
+  },
+  {
+    id: 'mina', name: 'LA MINA', color: '#e07b2a', tag: 'ATAQUE POR BANDAS', hue: 25, sat: 1, val: 0.95,
+    kit: { shirt: '#d96a1c', trim: '#1c1c1c', shorts: '#1c1c1c', socks: '#1c1c1c', number: '#ffffff', pattern: 'sash', boots: '#ffffff' },
+    fans: ['#e07b2a', '#1c1c1c', '#e07b2a', '#f2f2f2'],
+    style: { wide: 1.25, line: 2 }
+  },
+  {
+    id: 'acero', name: 'FERRO', color: '#9aa7b4', tag: 'JUEGO FÍSICO', hue: 210, sat: 0.12, val: 0.95,
+    kit: { shirt: '#8c99a6', trim: '#c22a2a', shorts: '#2b323a', socks: '#8c99a6', number: '#1b1f24', pattern: 'band', boots: '#c22a2a' },
+    fans: ['#9aa7b4', '#c22a2a', '#9aa7b4', '#2b323a'],
+    style: { press: 2 }
+  },
+  {
+    id: 'condor', name: 'CÓNDOR', color: '#5a5ae0', tag: 'EL FAVORITO', hue: 240, sat: 0.75, val: 1, bonus: 0.25,
+    kit: { shirt: '#3a3ac4', trim: '#f4f4f2', shorts: '#16163f', socks: '#3a3ac4', number: '#ffffff', pattern: 'sash', boots: '#ffd23e' },
+    fans: ['#5a5ae0', '#f2f2f2', '#5a5ae0', '#16163f'],
+    style: { press: 2, line: 3, pass: 0.03 }
+  }
+];
+
 // Apellidos inventados, en el orden de la plantilla. Tu equipo: medio, 2 defensas, 2 delanteros y portero.
 // Rivales: 2 defensas, medio, 2 delanteros y portero. Los tres últimos de cada lista son los suplentes.
 const NAMES = {
@@ -59,11 +105,21 @@ const NAMES = {
   coral: ['ARENAS', 'COSTA', 'BRISA', 'PALMA', 'SALAS', 'ROCA', 'ACOSTA', 'MARINO', 'VALLE'],
   nebulosa: ['ASTOR', 'ORION', 'COMETA', 'VEGA', 'SOLAR', 'ECLIPSE', 'LUCERO', 'MARTE', 'CIELO'],
   brasas: ['FUEGO', 'CARBÓN', 'FLAMA', 'TORRES', 'VOLCÁN', 'CENIZA', 'LEÑA', 'CHACÓN', 'SOLIS'],
-  titanio: ['HIERRO', 'ACERO', 'REY', 'CORONA', 'IMPERIO', 'ESCUDO', 'PLATA', 'DUQUE', 'BRONCE']
+  titanio: ['HIERRO', 'ACERO', 'REY', 'CORONA', 'IMPERIO', 'ESCUDO', 'PLATA', 'DUQUE', 'BRONCE'],
+  puerto: ['MUELLE', 'ANCLA', 'BAHÍA', 'VELA', 'TIMÓN', 'GRÚA', 'REMO', 'BOYA', 'PROA'],
+  vina: ['PARRA', 'CEPA', 'MERLOT', 'TINTO', 'ROBLE', 'BODEGA', 'CORCHO', 'UVAL', 'BARRIL'],
+  bosque: ['ALERCE', 'RAULÍ', 'COIHUE', 'ROBLES', 'ARRAYÁN', 'CANELO', 'LENGA', 'MAÑÍO', 'PEUMO'],
+  salar: ['SALINAS', 'PUNA', 'OASIS', 'LOA', 'GÉISER', 'TORO', 'ARENAL', 'QUINUA', 'LLANO'],
+  mina: ['COBRE', 'PIRITA', 'FAENA', 'DINAMO', 'TALADRO', 'TÚNEL', 'PIQUE', 'VETA', 'ROCAS'],
+  acero: ['FORJA', 'YUNQUE', 'MARTEL', 'RIEL', 'TUERCA', 'BLINDAJE', 'REMACHE', 'PERNO', 'CHISPERO'],
+  condor: ['ALAS', 'RISCO', 'CUMBRE', 'HALCÓN', 'VUELOS', 'NIDO', 'PLUMA', 'GARRA', 'VIENTOS']
 };
-export const nameOf = (id, idx) => (NAMES[id] && NAMES[id][idx]) || '';
+let squad = null;
+/** Nombres de tu equipo en el modo carrera; null: los de siempre. */
+export const setNames = (names) => { squad = names; };
+export const nameOf = (id, idx) => (id === 'you' && squad ? squad[idx] || '' : (NAMES[id] && NAMES[id][idx]) || '');
 
-export const teamById = (id) => TEAMS.find((t) => t.id === id) || TEAMS[0];
+export const teamById = (id) => TEAMS.find((t) => t.id === id) || SECOND.find((t) => t.id === id) || TEAMS[0];
 
 /** Cambia el amarillo de la carrocería por el color del equipo. Modifica los píxeles recibidos. */
 export function recolor(px, team) {

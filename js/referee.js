@@ -57,7 +57,7 @@ export class Referee {
     const dz = victim.pos.z - agent.pos.z;
     const d = Math.hypot(dx, dz) || 1;
     // De costado a los dos, para que nadie lo tape
-    this.stand(clamp(agent.pos.x - (dz / d) * 2, -33, 33), clamp(agent.pos.z + (dx / d) * 2, -49, 49), agent.pos.x, agent.pos.z);
+    this.stand(clamp(agent.pos.x - (dz / d) * 2, -33, 33), clamp(agent.pos.z + (dx / d) * 2, -51.5, 51.5), agent.pos.x, agent.pos.z);
     this.sign('card', 2.2, { x: agent.pos.x, z: agent.pos.z }, color);
   }
 

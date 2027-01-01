@@ -52,7 +52,8 @@ def yaw(a): return np.array([np.cos(a/2),0,np.sin(a/2),0])
 def world(k,i0,i1,head=None):
     """giros de mundo de nuestros huesos; head: 'viaje', 'frente'"""
     d,P,D=load(k);P=P[i0:i1+1].copy();D=D[i0:i1+1]
-    if head=='viaje': v=(P[-1,0]-P[0,0])[[0,2]]
+    if head=='final': v=qv(D[-1,0],np.array([0,0,1.]))[[0,2]]
+    elif head=='viaje': v=(P[-1,0]-P[0,0])[[0,2]]
     else: v=qv(D[:,0],np.array([0,0,1.]))[:,[0,2]].mean(0) if head=='frente' else qv(D[0,0],np.array([0,0,1.]))[[0,2]]
     h=yaw(-np.arctan2(v[0],v[1]));n=len(P)
     H=np.broadcast_to(h,D.shape);P=qv(H[...,:],P);D=qm(H,D)
@@ -124,6 +125,9 @@ out['sprint']=pack(*loop('CMU_127_08',half=True))
 out['side']=pack(*loop('CMU_078_29','frente',i0=0,i1=44,axis=0))
 out['idle']=pack(*shot('CMU_077_02',100,330,fps=10,head='frente'))
 out['tumble']=pack(*shot('CMU_127_23',14,74))
+# Levantarse: de boca abajo y de costado
+out['rise']=pack(*shot('CMU_139_16',50,118,fps=20,head='final'))
+out['sideup']=pack(*shot('CMU_139_18',45,148,fps=20,head='final'))
 o,e=shot('CMU_016_03',34,76);print('salto',np.argmax(e['h']),[round(x,2) for x in e['h']]);out['jump']=pack(o,e)
 st=shot('CMU_077_02',100,330)[1]['h'].mean()
 print('tumble',[round(x,2) for x in shot('CMU_127_23',14,74)[1]['h']],'de pie',st)
