@@ -205,7 +205,11 @@ export class Stadium {
     const home = Math.min(1, this.cheer);
     const away = Math.min(1, this.cheerAway);
     this.phase = (this.phase || 0) + dt * (home + away > 0 ? 9 : 2.2);
-    if (this.motion) {
+    if (this.light) {
+      const jump = home + away > 0;
+      if (jump || this.jumped) this.crowd.forEach((m, i) => { m.position.y = Math.abs(Math.sin(this.phase + i * 1.7)) * (i > 5 ? away : home) * 0.32; });
+      this.jumped = jump;
+    } else if (this.motion) {
       // Con el partido tranquilo, de vez en cuando sale la ola
       if (this.wave == null) {
         this.nextWave -= dt;
@@ -222,8 +226,8 @@ export class Stadium {
     // Las banderas se recalculan cuadro por medio: no se nota y cuesta la mitad
     this.flagTime = (this.flagTime || 0) + dt;
     this.flagSkip = !this.flagSkip;
-    if (!this.lowDetail && this.flagSkip) { this.flags.update(this.flagTime, home, away); this.flagTime = 0; }
-    this.benches.update(dt, home, away);
+    if (!this.light && !this.lowDetail && this.flagSkip) { this.flags.update(this.flagTime, home, away); this.flagTime = 0; }
+    if (!this.light) this.benches.update(dt, home, away);
     this._updateNet(dt);
     this._updateRain(dt);
     this.boardTex.uOffset = (this.time * 0.012) % 1;
@@ -596,30 +600,62 @@ export class Stadium {
     this._ring('apron', [[-2.5, 0.01], [0, 0.01]], this._mat('apron', '#4d5b60'));
   }
 
-  _crowd() {
-    // Persona sentada: torso y cabeza, sin la espalda ni la base, que nunca se ven (16 triángulos)
-    const person = () => {
-      const torso = BABYLON.MeshBuilder.CreateBox('p', { width: 0.46, height: 0.62, depth: 0.3 }, this.scene);
-      torso.position.y = 0.42;
-      const head = BABYLON.MeshBuilder.CreateBox('h', { width: 0.24, height: 0.27, depth: 0.24 }, this.scene);
-      head.position.y = 0.9;
-      const paint = (m, c) => {
-        const n = m.getTotalVertices();
-        const data = new Float32Array(n * 4);
-        for (let i = 0; i < n; i++) data.set(c, i * 4);
-        m.setVerticesData('color', data);
-      };
-      for (const m of [torso, head]) {
-        const nor = m.getVerticesData('normal');
-        m.setIndices(m.getIndices().filter((v, i, all) => {
-          const first = all[i - (i % 3)] * 3;
-          return nor[first + 1] > -0.5 && nor[first + 2] * BACK < 0.5;
-        }));
-      }
-      paint(torso, [1, 1, 1, 1]);
-      paint(head, [1, 0.8, 0.66, 1]);
-      return BABYLON.Mesh.MergeMeshes([torso, head], true, true);
+  /** Persona sentada: torso y cabeza, sin la espalda ni la base, que nunca se ven (16 triángulos). */
+  _person() {
+    const torso = BABYLON.MeshBuilder.CreateBox('p', { width: 0.46, height: 0.62, depth: 0.3 }, this.scene);
+    torso.position.y = 0.42;
+    const head = BABYLON.MeshBuilder.CreateBox('h', { width: 0.24, height: 0.27, depth: 0.24 }, this.scene);
+    head.position.y = 0.9;
+    for (const m of [torso, head]) {
+      const nor = m.getVerticesData('normal');
+      m.setIndices(m.getIndices().filter((v, i, all) => {
+        const first = all[i - (i % 3)] * 3;
+        return nor[first + 1] > -0.5 && nor[first + 2] * BACK < 0.5;
+      }));
+      const c = m === torso ? [1, 1, 1, 1] : [1, 0.8, 0.66, 1];
+      const data = new Float32Array(m.getTotalVertices() * 4);
+      for (let i = 0; i < data.length; i += 4) data.set(c, i);
+      m.setVerticesData('color', data);
+    }
+    return BABYLON.Mesh.MergeMeshes([torso, head], true, true);
+  }
+
+  /** La misma persona en cuña hacia la cancha: 10 triángulos, y desde lejos no se distingue. */
+  _simplePerson() {
+    const data = new BABYLON.VertexData();
+    Object.assign(data, { positions: [], normals: [], indices: [], colors: [] });
+    const face = (pts, n, c) => {
+      const at = data.positions.length / 3;
+      for (const p of pts) { data.positions.push(...p); data.normals.push(...n); data.colors.push(...c); }
+      for (let i = 2; i < pts.length; i++) data.indices.push(at, at + i - 1, at + i);
     };
+    for (const [w, d, y0, y1, c] of [[0.25, 0.17, 0.11, 0.73, [1, 1, 1, 1]], [0.14, 0.13, 0.765, 1.035, [1, 0.8, 0.66, 1]]]) {
+      for (const s of [-1, 1]) {
+        const pts = [[s * w, y0, -d], [0, y0, d], [0, y1, d], [s * w, y1, -d]];
+        face(s > 0 ? pts : pts.reverse(), [s * 0.45, 0, 0.89], c);
+      }
+      face([[-w, y1, -d], [0, y1, d], [w, y1, -d]], [0, 1, 0], c);
+    }
+    return data;
+  }
+
+  /** Versión liviana: público sencillo y quieto (solo salta en los goles), banderas y bancas fijas. */
+  setLight(light) {
+    if (light === !!this.light) return;
+    this.light = light;
+    this.wave = null;
+    this.fullPerson = this.fullPerson || BABYLON.VertexData.ExtractFromMesh(this.crowd[0]);
+    const shape = light ? this._simplePerson() : this.fullPerson;
+    for (const m of this.crowd) {
+      shape.applyToMesh(m);
+      m.material = light ? this.stillMat : this.crowdMat;
+      m.position.y = 0;
+      m.thinInstanceRefreshBoundingInfo(true);
+    }
+  }
+
+  _crowd() {
+    const person = () => this._person();
     const home = ['#f2f2f2', '#d8222f', '#f2f2f2', '#1b2f57', '#e9dfd0'];
     const away = ['#2757c9', '#f0cf3a', '#2757c9', '#17264a', '#f2f2f2'];
     const mixed = ['#5c6770', '#c9b28a', '#7d2b33', '#34506e', '#e6e6e6', '#3d4a3c'];
@@ -665,7 +701,9 @@ export class Stadium {
     for (let i = 0; i < ROWS_UP; i++) addRow(UP_OFFSET + (i + 0.55) * ROW_DEPTH, UP_BASE + i * UP_RISE, 0.68);
 
     const mat = this._mat('crowdMat', '#ffffff', 0.12);
+    this.crowdMat = mat;
     this.motion = crowdMotion(mat);
+    this.stillMat = this._mat('crowdStill', '#ffffff', 0.12);
     groups.forEach((g, i) => {
       const mesh = person();
       mesh.name = `crowd_${i}`;
