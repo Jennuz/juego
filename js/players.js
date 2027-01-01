@@ -115,6 +115,16 @@ const loadImage = (src) => new Promise((ok, fail) => {
 });
 
 /** Fábrica de futbolistas: modelos y materiales compartidos entre los doce. */
+/** Con mala señal una descarga puede fallar: se intenta varias veces antes de rendirse. */
+async function retry(task) {
+  for (let wait = 700; ; wait *= 2) {
+    try { return await task(); } catch (err) {
+      if (wait > 3000) throw err;
+      await new Promise((ok) => { setTimeout(ok, wait); });
+    }
+  }
+}
+
 export class PlayerFactory {
   constructor(scene) {
     this.scene = scene;
@@ -125,8 +135,8 @@ export class PlayerFactory {
   async load() {
     const root = URL_OF('');
     const [detail, ...bodies] = await Promise.all([
-      loadImage(URL_OF('kit-detail.webp')),
-      ...BODIES.map((b) => BABYLON.SceneLoader.LoadAssetContainerAsync(root, `player-${b}.glb`, this.scene))
+      retry(() => loadImage(URL_OF('kit-detail.webp'))),
+      ...BODIES.map((b) => retry(() => BABYLON.SceneLoader.LoadAssetContainerAsync(root, `player-${b}.glb`, this.scene)))
     ]);
     this.detail = detail;
     this.bodies = Object.fromEntries(BODIES.map((b, i) => [b, bodies[i]]));
