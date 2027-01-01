@@ -144,7 +144,13 @@ class Builder {
         acc.set(s, [q[0] + n[0], q[1] + n[1], q[2] + n[2]]);
       }
     }
-    return this.src.map((s) => unit(acc.get(s) || [0, 1, 0]));
+    return this.src.map((s, i) => {
+      const n = unit(acc.get(s) || [0, 1, 0]);
+      if (!this.round) return n;
+      const r = unit(sub(p(i), this.center));
+      const side = n[0] * r[0] + n[1] * r[1] + n[2] * r[2] < 0 ? -1 : 1;
+      return unit(n.map((x, a) => x * side * (1 - this.round) + r[a] * this.round));
+    });
   }
 }
 
@@ -196,8 +202,54 @@ const eyes = load('proxies/eyes_low-poly');
 
 const visible = new Set(); // triángulos de piel que se ven, para no publicar el resto de la textura
 
+/** Dobla un poco los dedos, como una mano relajada. */
+function relaxHands(pos) {
+  const at = (j) => base.meta.joints[j].reduce((s, v, _, l) => s.map((x, a) => x + pos[v * 3 + a] / l.length), [0, 0, 0]);
+  const names = base.meta.bones.map((b) => b.name);
+  const turn = (p, o, k, ang) => {
+    const r = sub(p, o);
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const x = cross(k, r);
+    const d = (k[0] * r[0] + k[1] * r[1] + k[2] * r[2]) * (1 - c);
+    return [0, 1, 2].map((a) => o[a] + r[a] * c + x[a] * s + k[a] * d);
+  };
+  for (const s of ['L', 'R']) {
+    const across = unit(sub(at(`finger5-1.${s}____head`), at(`finger2-1.${s}____head`)));
+    const inward = s === 'L' ? -1 : 1;
+    for (const [f, bend] of [[1, [6, 14, 16]], [2, [14, 26, 18]], [3, [20, 32, 22]], [4, [26, 36, 24]], [5, [30, 38, 26]]]) {
+      const o = [1, 2, 3].map((n) => at(`finger${f}-${n}.${s}____head`));
+      const along = unit(sub(o[1], o[0]));
+      // El eje gira las puntas hacia la palma (abajo y hacia el cuerpo)
+      const move = cross(across, along);
+      const sign = move[1] * -0.6 + move[0] * inward * 0.8 > 0 ? 1 : -1;
+      const axis = across.map((x) => x * sign);
+      const ids = [1, 2, 3].map((n) => names.indexOf(`finger${f}-${n}.${s}`));
+      for (let v = 0; v < pos.length / 3; v++) {
+        const w = [0, 0, 0];
+        for (let i = base.wOff[v]; i < base.wOff[v + 1]; i++) { const k = ids.indexOf(base.wBone[i]); if (k >= 0) w[k] += base.wVal[i]; }
+        const total = w[0] + w[1] + w[2];
+        if (!total) continue;
+        const p0 = [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]];
+        const out = p0.map((x) => x * (1 - Math.min(1, total)));
+        for (let n = 0; n < 3; n++) {
+          if (!w[n]) continue;
+          let p = p0;
+          for (let j = n; j >= 0; j--) p = turn(p, o[j], axis, (bend[j] * Math.PI) / 180);
+          p.forEach((x, a) => { out[a] += x * w[n] / Math.max(1, total); });
+        }
+        for (let a = 0; a < 3; a++) pos[v * 3 + a] = out[a];
+      }
+    }
+  }
+  return pos;
+}
+
+let sample = null; // primer cuerpo, para ubicar barba y cuero cabelludo
+
 function build(name, targets, hairs) {
-  const pos = shape(targets);
+  const pos = relaxHands(shape(targets));
+  sample = sample || pos;
   const P = (v) => [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]];
   const joint = (j) => {
     const list = base.meta.joints[j];
@@ -316,7 +368,11 @@ function build(name, targets, hairs) {
     for (const ring of faces(pack, pack.faceSizes)) {
       hb.face(ring.map((c) => hb.vertex(`${c.v}/${c.t}`, c.v, hf.pos[c.v], c.uv, hf.w[c.v])));
     }
-    hb.simplify(1400, 0.05);
+    // Luz pareja sobre todo el peinado: las normales salen del centro de la cabeza
+    const c = [0, 1, 2].map((a) => (Math.min(...hf.pos.map((p) => p[a])) + Math.max(...hf.pos.map((p) => p[a]))) / 2);
+    hb.center = [c[0], c[1] - 0.2, c[2]];
+    hb.round = h === 'afro01' ? 0.92 : 0.6;
+    hb.simplify(h === 'afro01' ? 1800 : 2200, 0.02);
     meshes.push([`hair_${h}`, [hb]]);
   }
 
@@ -397,9 +453,19 @@ const athletic = (muscle, tall) => [
   [`${M}_proportions_male-young-averagemuscle-averageweight-idealproportions`, 0.6]
 ];
 const mix = (a, b, c) => [[`${M}_caucasian-male-young`, a], [`${M}_african-male-young`, b], [`${M}_asian-male-young`, c]].filter((x) => x[1]);
-await build('player-a', [...mix(0.85, 0, 0.15), ...athletic(0.5, 0.15)], ['short04', 'short03']);
-await build('player-b', [...mix(0.1, 0.9, 0), ...athletic(0.65, 0.2)], ['afro01', 'short04']);
-await build('player-c', [...mix(0.45, 0.2, 0.35), ...athletic(0.4, 0.05)], ['short03', 'short04']);
+const both = (n, w) => [[n.replace('#', 'l'), w], [n.replace('#', 'r'), w]];
+const STYLES = ['short01', 'short02', 'short04', 'afro01'];
+await build('player-a', [...mix(0.85, 0, 0.15), ...athletic(0.5, 0.15),
+  ['chin_chin-width-incr', 0.35], ['nose_nose-scale-vert-incr', 0.25], ['head_head-rectangular', 0.3]], ['short04', 'short02']);
+await build('player-b', [...mix(0.1, 0.9, 0), ...athletic(0.65, 0.2),
+  ['head_head-oval', 0.4], ...both('cheek_#-cheek-bones-incr', 0.4)], ['afro01', 'short02']);
+await build('player-c', [...mix(0.45, 0.2, 0.35), ...athletic(0.4, 0.05),
+  ['nose_nose-width2-incr', 0.3], ['head_head-round', 0.35], ['mouth_mouth-scale-horiz-incr', 0.25]], ['short01', 'short02']);
+await build('player-d', [...mix(0.15, 0.05, 0.8), ...athletic(0.35, 0),
+  ['chin_chin-width-decr', 0.3], ['head_head-diamond', 0.3]], ['short04', 'short02']);
+await build('player-e', [...mix(0.55, 0.45, 0), ...athletic(0.8, 0.25),
+  ['head_head-square', 0.55], ['nose_nose-hump-incr', 0.5], ['chin_chin-prominent-incr', 0.45], ['head_head-age-incr', 0.3],
+  ['eyebrows_eyebrows-trans-down', 0.35]], ['afro01', 'short01']);
 
 // ---------- texturas
 const tex = (f) => `${DATA}/textures/${f}`;
@@ -450,9 +516,90 @@ async function skinTexture(src, brow, out) {
 await skinTexture('skin_young_caucasian_male.jpg', 'eyebrow001', 'skin-a');
 await skinTexture('skin_young_african_male.jpg', 'eyebrow009', 'skin-b');
 await skinTexture('skin_young_caucasian_male2.jpg', 'eyebrow002', 'skin-c');
-for (const h of ['short03', 'short04', 'afro01']) {
-  await sharp(tex(`hair_${h}.png`)).resize(512, 512).webp({ quality: 80, alphaQuality: 85 }).toFile(`${OUT}/hair-${h}.webp`);
+await skinTexture('skin_young_asian_male.jpg', 'eyebrow009', 'skin-d');
+await skinTexture('skin_middleage_caucasian_male.jpg', 'eyebrow001', 'skin-e');
+// Peinados en gris, para poder teñirlos de cualquier color
+for (const h of STYLES) {
+  const { data, info } = await sharp(tex(`hair_${h}.png`)).resize(512, 512).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  let sum = 0;
+  let n = 0;
+  // El color de los bordes transparentes se rellena para que no salga un halo oscuro
+  const lum = (i) => data[i] * 0.35 + data[i + 1] * 0.5 + data[i + 2] * 0.15;
+  for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 128) { sum += lum(i); n += 1; }
+  const mean = sum / n;
+  const contrast = h === 'afro01' ? 0.25 : 0.75;
+  for (let i = 0; i < data.length; i += 4) {
+    const solid = Math.min(1, Math.max(0, (data[i + 3] - 60) / 120));
+    const g = 150 * Math.pow(Math.max(0.25, Math.min(1.7, lum(i) / mean)), contrast) * solid + 125 * (1 - solid);
+    data[i] = data[i + 1] = data[i + 2] = Math.round(g * (0.86 + 0.28 * Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1)));
+    if (data[i + 3] < 3) data[i + 3] = 3; // así webp conserva el color
+  }
+  await sharp(data, { raw: info }).webp({ quality: 78, alphaQuality: 88 }).toFile(`${OUT}/hair-${h}.webp`);
 }
+
+/** Máscaras en las UV del cuerpo: dónde nace el pelo y dónde la barba. */
+async function faceMasks() {
+  const size = 1024;
+  const P = (v) => [sample[v * 3], sample[v * 3 + 1], sample[v * 3 + 2]];
+  const at = (j) => base.meta.joints[j].reduce((s, v, _, l) => s.map((x, a) => x + P(v)[a] / l.length), [0, 0, 0]);
+  const eye = at('eye.L____head');
+  const upper = at('oris05____head');
+  const lower = at('oris01____head');
+  const mouth = upper.map((x, i) => (x + lower[i]) / 2);
+  const ear = at('head____head');
+  const isHead = (v) => { let s = 0; for (const [b, w] of baseWeights(v)) if (b === BONE.head || b === BONE.neck) s += w; return s > 0.5; };
+  const cache = new Map();
+  const mask = (v) => {
+    if (cache.has(v)) return cache.get(v);
+    let out = [0, 0];
+    if (isHead(v)) {
+      const p = P(v);
+      const side = Math.abs(p[0]);
+      // Línea del pelo: alta en la frente, patilla junto a la oreja y baja en la nuca
+      const back = eye[2] - p[2];
+      const line0 = eye[1] + 0.62 - 0.12 * smooth(0.2, 0.5, side) - 0.62 * smooth(0.45, 0.85, back) - 0.75 * smooth(0.95, 1.35, back);
+      const hair = smooth(line0 - 0.05, line0 + 0.12, p[1]);
+      const front = smooth(ear[2] + 0.05, ear[2] + 0.35, p[2]);
+      // La línea de la barba sube hacia la patilla
+      const line = mouth[1] + 0.16 + smooth(0.3, 0.75, side) * 0.42;
+      const below = 1 - smooth(line - 0.06, line + 0.1, p[1]);
+      const low = smooth(mouth[1] - 1.0, mouth[1] - 0.6, p[1]);
+      const lips = smooth(0.8, 1.25, Math.hypot(side / 0.27, (p[1] - mouth[1]) / 0.1));
+      out = [hair, front * below * low * lips];
+    }
+    cache.set(v, out);
+    return out;
+  };
+  const layers = [Buffer.alloc(size * size * 4), Buffer.alloc(size * size * 4)];
+  for (const ring of faces(base)) {
+    const m = ring.map((c) => mask(c.v));
+    if (!m.some((x) => x[0] > 0 || x[1] > 0)) continue;
+    for (let t = 2; t < ring.length; t++) {
+      const ids = [0, t - 1, t];
+      const [a, b, c] = ids.map((i) => ring[i].uv.map((x) => x * size));
+      const det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+      if (Math.abs(det) < 1e-6) continue;
+      for (let y = Math.floor(Math.min(a[1], b[1], c[1])) - 1; y <= Math.max(a[1], b[1], c[1]) + 1; y++) {
+        for (let x = Math.floor(Math.min(a[0], b[0], c[0])) - 1; x <= Math.max(a[0], b[0], c[0]) + 1; x++) {
+          if (x < 0 || y < 0 || x >= size || y >= size) continue;
+          const v = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / det;
+          const w = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / det;
+          if (v < -0.08 || w < -0.08 || v + w > 1.08) continue;
+          for (const l of [0, 1]) {
+            const k = Math.max(0, Math.min(1, m[ids[0]][l] * (1 - v - w) + m[ids[1]][l] * v + m[ids[2]][l] * w));
+            const grain = 0.72 + 0.28 * Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453 % 1);
+            const o = (y * size + x) * 4 + 3;
+            layers[l][o] = Math.max(layers[l][o], Math.round(k * grain * 255));
+          }
+        }
+      }
+    }
+  }
+  for (const [l, n] of [[0, 'scalp'], [1, 'beard']]) {
+    await sharp(layers[l], { raw: { width: size, height: size, channels: 4 } }).resize(768, 768).webp({ quality: 40, alphaQuality: 70 }).toFile(`${OUT}/${n}.webp`);
+  }
+}
+await faceMasks();
 
 // Detalle del uniforme en grises (pliegues, botines) que se multiplica por los colores del equipo
 const K = 1024;

@@ -23,9 +23,9 @@ export class Replay {
     this.time += dt;
     const last = this.frames[this.frames.length - 1];
     if (last && this.time - last.t < 1 / 40) return;
-    const { ball, ai } = this.game;
+    const { ball, cast } = this.game;
     const v = [ball.position.x, ball.position.y, ball.position.z, ball.rotation.x, ball.rotation.z];
-    for (const a of ai.agents) {
+    for (const a of cast) {
       const r = a.ent.root;
       const p = a.ent.glbPivot;
       v.push(r.position.x, r.position.z, r.rotation.y);
@@ -67,11 +67,11 @@ export class Replay {
       i += 1;
       return x;
     };
-    const { ball, ai } = this.game;
+    const { ball, cast } = this.game;
     ball.position.set(next(), next(), next());
     ball.rotation.x = next();
     ball.rotation.z = next();
-    for (const g of ai.agents) {
+    for (const g of cast) {
       const r = g.ent.root;
       const p = g.ent.glbPivot;
       r.position.x = next();
