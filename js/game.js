@@ -4,9 +4,10 @@ import { RobotAnimator } from './animator.js';
 import { GameAudio } from './audio.js';
 import { Match } from './match.js';
 import { Replay } from './replay.js';
-import { HOME_NAME, nameOf, recolor } from './teams.js';
+import { HOME_NAME, nameOf, recolor, setNames } from './teams.js';
 import { PlayerFactory, REFEREE, homeKitFor, lookOf } from './players.js';
 import { RADIUS, addCurl, aim, curlSpin, step, turn } from './ball.js';
+import { GOAL_H, GOAL_HALF, HALF_L, HALF_W } from './pitch.js';
 import { Commentary } from './commentary.js';
 import { Referee } from './referee.js';
 
@@ -53,8 +54,8 @@ export class FootballGame {
     this.ballVel = new BABYLON.Vector3(0, 0, 0);
     this.ballSpin = new BABYLON.Vector3(0, 0, 0);
     this.ballRadius = RADIUS;
-    this.fieldHalfW = 34;
-    this.fieldHalfL = 50;
+    this.fieldHalfW = HALF_W;
+    this.fieldHalfL = HALF_L;
 
     this.scoreEl = document.getElementById('score');
     this.hintEl = document.getElementById('hint');
@@ -131,6 +132,14 @@ export class FootballGame {
     this.paintHome();
   }
 
+  /** Plantel de la carrera: 9 puestos con { name, look, number, rating }; null: el equipo de siempre. */
+  setSquad(people) {
+    this.ai.people = people;
+    setNames(people && people.map((p) => (p ? p.name : '')));
+    if (!this.factory || !this.factory.detail) return;
+    this.factory.setNumbers(people && Object.fromEntries(people.filter(Boolean).map((p) => [p.look, p.number])));
+  }
+
   paintHome() {
     if (!this.club || !this.rival) return;
     const kit = homeKitFor(this.club.kit, this.rival.kit);
@@ -180,7 +189,7 @@ export class FootballGame {
     this.demo = on;
     this.passHold = this.after = null;
     this.ai.resetSquads();
-    if (this.humans) this.ai.agents.forEach((a) => { if (this.humans[this.everyone.indexOf(a.ent)] !== this.starters[this.everyone.indexOf(a.ent)]) this._embody(a); });
+    if (this.humans) this.ai.agents.forEach((a) => this._embody(a));
     this.playerVel.set(0, 0, 0);
     this.ai.setHuman(!on);
     this.ai.kickoff(on && Math.random() > 0.5 ? 'away' : 'home');
@@ -202,10 +211,12 @@ export class FootballGame {
   _embody(a) {
     if (!this.factory || !this.humans) return;
     const i = this.everyone.indexOf(a.ent);
-    const index = lookOf(a.team.name === 'home', a.who);
+    const mate = a.team.name === 'home' && this.ai.people && this.ai.people[a.who];
+    const index = mate ? mate.look : lookOf(a.team.name === 'home', a.who);
     this.people = this.people || {};
-    if (a.who > 5 && !this.people[index]) this.people[index] = this.factory.createSub(index, a.ent.root);
-    const model = a.who > 5 ? this.people[index] : this.starters[i];
+    if (index > 11 && !this.people[index]) this.people[index] = this.factory.createSub(index, a.ent.root);
+    const model = index > 11 ? this.people[index] : this.starters[index];
+    if (this.humans[i] === model) return;
     model.pivot.parent = a.ent.root;
     this.humans[i] = model;
     if (this.playerLook !== 'robots' && this.referee.ready) this._dress(a.ent, model);
@@ -413,7 +424,7 @@ export class FootballGame {
   _setupAI() {
     const [m0, m1, m2, m3] = this.teammates;
     const [o0, o1, o2, o3, o4] = this.opponents;
-    // x = banda, u = avance (-50 arco propio, +50 arco rival)
+    // x = banda, u = avance (negativo hacia el arco propio)
     this.ai = new MatchAI({
       ball: this.ball,
       ballVel: this.ballVel,
@@ -425,7 +436,7 @@ export class FootballGame {
         { ent: m1, role: 'DF', x: 11, u: -24 },
         { ent: m2, role: 'FW', x: -15, u: 10 },
         { ent: m3, role: 'FW', x: 15, u: 10 },
-        { ent: this.homeKeeper, role: 'GK', x: 0, u: -48 }
+        { ent: this.homeKeeper, role: 'GK', x: 0, u: -50.5 }
       ],
       away: [
         { ent: o0, role: 'DF', x: -11, u: -24 },
@@ -433,7 +444,7 @@ export class FootballGame {
         { ent: o2, role: 'MF', x: 0, u: -8 },
         { ent: o3, role: 'FW', x: -14, u: 10 },
         { ent: o4, role: 'FW', x: 14, u: 10 },
-        { ent: this.keeper, role: 'GK', x: 0, u: -48 }
+        { ent: this.keeper, role: 'GK', x: 0, u: -50.5 }
       ],
       onEvent: (type, agent, extra) => this._onMatchEvent(type, agent, extra)
     });
@@ -448,7 +459,7 @@ export class FootballGame {
       this.playerVel.set(agent.vel.x, 0, agent.vel.z);
       return;
     }
-    if (type === 'shot') this.lastShooter = agent;
+    if (type === 'shot') { this.lastShooter = agent; this.replay.mark(agent); }
     else if (type === 'passCompleted' || type === 'turnover') this.lastShooter = null;
     if (type === 'kick') {
       if (agent.ent.animator) {
@@ -464,6 +475,20 @@ export class FootballGame {
       if (agent.ent.animator) agent.ent.animator.startHeader();
       if (!this.demo) { this.audio.kick(9); this.comment.tell('cabeza', { j: this.nameOf(agent) }); }
       return;
+    }
+    if (type === 'dive') {
+      if (agent.ent.animator && agent.ent.animator.startSave) agent.ent.animator.startSave(extra.kind, extra.side, extra.y);
+      return;
+    }
+    if (type === 'clash') {
+      const anim = agent.ent.animator;
+      if (anim && anim.startTrip) { if (extra.hard) anim.startFall('manos'); else anim.startTrip(extra.side); }
+      if (!this.demo) this.audio.tackle();
+      return;
+    }
+    if (type === 'tackle' && extra) {
+      const anim = extra.victim.ent.animator;
+      if (anim && anim.startTrip) { if (extra.slide && !extra.victim.user) anim.startFall('manos'); else anim.startTrip(Math.random() < 0.5 ? 1 : -1); }
     }
     if (type === 'chest') {
       if (agent.ent.animator && agent.ent.animator.startChest) agent.ent.animator.startChest();
@@ -548,7 +573,7 @@ export class FootballGame {
       if (home) this.audio.clap(0.35);
       this.comment.tell(home ? 'robo' : 'roboRival', { j: this.nameOf(agent), e: this.teamName(false) });
     } else if (type === 'shot' && !this.ai.duel) {
-      const far = Math.hypot(agent.pos.x, 50 - Math.abs(agent.pos.z)) > 22;
+      const far = Math.hypot(agent.pos.x, HALF_L - Math.abs(agent.pos.z)) > 22;
       this.comment.tell(!home ? 'tiroRival' : far ? 'lejos' : 'tiro', { j: this.nameOf(agent) }, !home);
     }
   }
@@ -615,7 +640,7 @@ export class FootballGame {
     const scene = party || !!(this.cardShot && this.cardShot.on);
     if (scene !== this.scenic) { this.scenic = scene; document.body.classList.toggle('scene', scene && !this.demo); }
     for (const a of this.ai.agents) {
-      a.ent.ring.setEnabled(!party && this.match.state !== 'intro');
+      a.ent.ring.setEnabled(!party && !['intro', 'replay'].includes(this.match.state));
       const anim = a.ent.animator;
       if (!anim) continue;
       const speed = Math.hypot(a.vel.x, a.vel.z);
@@ -634,6 +659,7 @@ export class FootballGame {
         look: party || this.match.state === 'intro' || a === this.ai.owner ? 0 : this._lookAngle(a),
         sliding: a.sliding > 0,
         diveSide: party ? 0 : a.diveSide,
+        shove: a.shove || 0,
         holding: !!a.holding,
         overhead: !!this.ai.restart && this.ai.restart.type === 'throw' && this.ai.restart.taker === a,
         celebrating: won,
@@ -691,7 +717,8 @@ export class FootballGame {
 
   _dress(ent, model) {
     if (ent.model === model) return;
-    if (ent.model) {
+    // Si otro puesto ya se quedó con ese cuerpo, no se toca
+    if (ent.model && !this.everyone.some((e) => e !== ent && e.model === ent.model)) {
       ent.model.pivot.setEnabled(false);
       ent.model.meshes.forEach((m) => this.shadowGenerator.removeShadowCaster(m));
     }
@@ -715,7 +742,8 @@ export class FootballGame {
     this.humans = list;
     this.starters = list.slice();
     // Por si hubo cambios antes de que terminaran de cargar
-    for (const b of this.ai.agents) if (b.who > 5) this._embody(b);
+    if (this.ai.people) this.setSquad(this.ai.people);
+    for (const b of this.ai.agents) this._embody(b);
     return list;
   }
 
@@ -821,7 +849,7 @@ export class FootballGame {
     this.lastKickTime = this.simTime;
     const dir = this._kickDir();
     if (this.ai.userLob(dir)) return;
-    this.ballVel.set(dir.x * 18, 7.6, dir.z * 18);
+    this.ballVel.set(dir.x * 18, 7.1, dir.z * 18);
     this.ai._backspin(22);
     this.ai.userKicked(false);
   }
@@ -915,22 +943,23 @@ export class FootballGame {
 
     const ball = this.ball.position;
     const dir = this._kickDir();
-    const toGoal = 50 + ball.z;
+    const toGoal = HALF_L + ball.z;
     this.after = { x: this._stickX(), t: 0.6 };
     if (spot && spot.type === 'penalty') {
       // El joystick elige el lado; pasarse de fuerza la hace imprecisa
       const wild = 0.6 + Math.max(0, charge - 0.75) * 3.2;
       const x = this.penAim * 3.1 + (Math.random() - 0.5) * 2 * wild;
       const height = 0.3 + charge * 1.7 + Math.max(0, charge - 0.85) * 4 * Math.random();
-      this.ai._aimShot(x, -50, 21 + charge * 8, height);
+      this.ai._aimShot(x, -HALF_L, 21 + charge * 8, height);
       this.after = null;
       this.ai.userKicked(true);
       return;
     }
     // Más carga: más fuerte y más alto. Pasarse la manda por arriba
-    const level = this.club ? this.club.levels.shot : 0; // mejora comprada
+    const { rating } = this.ai.user; // en la carrera cuenta el nivel del que remata
+    const level = rating ? Math.max(0, Math.min(5, (rating - 55) / 6)) : this.club ? this.club.levels.shot : 0;
     const power = ((spot ? 19 : 23) + charge * (spot ? 8 : 12)) * (1 + level * 0.015);
-    const loft = 1.4 + charge * 4.8;
+    const loft = 1.4 + charge * 4.5;
     const goalAng = Math.atan2(-ball.x, -toGoal);
     const ang = Math.atan2(dir.x, dir.z);
     const diff = Math.abs(Math.atan2(Math.sin(ang - goalAng), Math.cos(ang - goalAng)));
@@ -952,7 +981,7 @@ export class FootballGame {
       const placed = Math.max(0, 1 - Math.abs(charge - 0.45) / 0.35);
       const cross = Math.max(-1, Math.min(1, (x - ball.x) / 6));
       this.ai._spin(curlSpin(-cross * (2 + placed * 6), (-power * toGoal) / dir.length()));
-      const v = aim(ball, { x, y: height, z: -50 }, power, this.ballSpin);
+      const v = aim(ball, { x, y: height, z: -HALF_L }, power, this.ballSpin);
       this.ballVel.set(v.x, v.y, v.z);
     } else {
       this.ballVel.set(dir.x * power, loft, dir.z * power);
@@ -1284,7 +1313,7 @@ export class FootballGame {
     // Vallas: detienen el balón cuando ya salió del campo
     const p = this.ball.position;
     if (Math.abs(p.x) > 36.2) { p.x = Math.sign(p.x) * 36.2; this.ballVel.x *= -0.35; }
-    if (Math.abs(p.z) > 53.8) { p.z = Math.sign(p.z) * 53.8; this.ballVel.z *= -0.35; }
+    if (Math.abs(p.z) > HALF_L + 3.8) { p.z = Math.sign(p.z) * (HALF_L + 3.8); this.ballVel.z *= -0.35; }
 
     this._checkGoalLine(prevBallZ);
     if (!this.match.celebrating && Math.abs(p.x) > this.fieldHalfW + 0.28) this.ai.ballOut(true);
@@ -1323,7 +1352,7 @@ export class FootballGame {
     const run = this.match.goalTimer > 1.5;
     this.ai.agents.forEach((a, i) => {
       if (star && a === star) {
-        const to = { x: a.pos.x * 0.97, z: Math.min(a.pos.z + 4, 46) };
+        const to = { x: a.pos.x * 0.97, z: Math.min(a.pos.z + 4, 48.5) };
         if (run) { this.ai._moveTo(a, to, 5.4, dt); return; }
         // De rodillas se desliza un poco antes de quedar quieto
         const k = Math.pow(a.ent.animator && a.ent.animator.party === 3 ? 0.12 : 0.02, dt);
@@ -1392,7 +1421,7 @@ export class FootballGame {
   _checkGoalLine(prevZ) {
     const p = this.ball.position;
     const v = this.ballVel;
-    const LINE = 50;
+    const LINE = HALF_L;
     const side = Math.sign(p.z);
     const ax = Math.abs(p.x);
 
@@ -1406,12 +1435,12 @@ export class FootballGame {
       return;
     }
     if (!this.ai.out && !this.ai.restart && Math.abs(prevZ) <= LINE && Math.abs(p.z) > LINE) {
-      const inside = ax < 3.55 && p.y < 2.36;
-      const frame = !inside && ax < 3.86 && p.y < 2.64;
+      const inside = ax < 3.5 && p.y < 2.28;
+      const frame = !inside && ax < 3.9 && p.y < 2.68;
       if (frame) {
         // Rebota según por qué lado del caño le pegó: puede salir, cruzarse o meterse
-        const post = ax >= 3.52;
-        const off = Math.max(-0.95, Math.min(0.95, post ? (ax - 3.69) / 0.2 : (p.y - 2.49) / 0.2));
+        const post = ax >= 3.5;
+        const off = Math.max(-0.95, Math.min(0.95, post ? (ax - GOAL_HALF) / 0.24 : (p.y - GOAL_H) / 0.24));
         const nz = -side * Math.sqrt(1 - off * off);
         const nx = post ? off * Math.sign(p.x) : 0;
         const ny = post ? 0 : off;
@@ -1462,7 +1491,7 @@ export class FootballGame {
       rate = 1.2;
     } else if (star) {
       const s = star.pos;
-      pos = new BABYLON.Vector3(s.x * 0.95, 2.6, Math.min(s.z + 7.5, 55));
+      pos = new BABYLON.Vector3(s.x * 0.95, 2.6, Math.min(s.z + 7.5, 57.5));
       look = new BABYLON.Vector3(s.x, 1.3, s.z);
       rate = 3;
     } else {
@@ -1480,8 +1509,11 @@ export class FootballGame {
     const fov = !this.demo && !star && this.ai.user.sprinting ? 0.82 : 0.75;
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 5);
     if (this.match.state === 'replay') {
-      ({ pos, look } = this.replay.camera());
-      rate = 6;
+      const view = this.replay.camera();
+      ({ pos, look } = view);
+      rate = 7;
+      this.camera.fov = view.fov;
+      if (view.cut) this.cameraCut = true;
     }
     if (this.match.state === 'intro') {
       ({ pos, look } = this.match.introCamera());
@@ -1491,8 +1523,8 @@ export class FootballGame {
     if (r && r.type === 'corner' && !this.demo) {
       // En los córners la cámara abre hacia el área
       const s = Math.sign(r.z);
-      pos = new BABYLON.Vector3(r.x * 0.45, 15, Math.min(s * 40 + 24, 70));
-      look = new BABYLON.Vector3(r.x * 0.38, 1, s * 41);
+      pos = new BABYLON.Vector3(r.x * 0.45, 15, Math.min(s * 42.5 + 24, 72.5));
+      look = new BABYLON.Vector3(r.x * 0.38, 1, s * 43.5);
     }
     if (r && r.type === 'throw' && !this.demo) {
       pos.x = r.x * 0.45;
@@ -1503,14 +1535,14 @@ export class FootballGame {
       const pen = this.ai.duel ? this.ai.duel.team : this.simTime < (this.penUntil || 0) ? this.penTeam : null;
       if (pen) {
         // Penal: detrás del que patea, o detrás de tu portero si patea el rival
-        pos = pen.human ? new BABYLON.Vector3(1.6, 3.1, -30) : new BABYLON.Vector3(0, 3.5, 56.5);
-        look = pen.human ? new BABYLON.Vector3(0, 1.1, -48) : new BABYLON.Vector3(0, 1, 41);
+        pos = pen.human ? new BABYLON.Vector3(1.6, 3, -32.5) : new BABYLON.Vector3(0, 3.4, HALF_L + 6);
+        look = pen.human ? new BABYLON.Vector3(0, 1.1, -50.5) : new BABYLON.Vector3(0, 1, 43.5);
         rate = 8;
       } else if (r && r.type === 'freekick' && r.taker.team.human) {
-        const d = Math.hypot(r.x, r.z + 50);
+        const d = Math.hypot(r.x, r.z + HALF_L);
         if (d < 42) {
           const bx = r.x / d;
-          const bz = (r.z + 50) / d;
+          const bz = (r.z + HALF_L) / d;
           pos = new BABYLON.Vector3(r.x + bx * 9.5, 4.6, r.z + bz * 9.5);
           look = new BABYLON.Vector3(r.x - bx * 12, 1, r.z - bz * 12);
           rate = 8;

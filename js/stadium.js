@@ -1,6 +1,7 @@
 // Estadio: césped, líneas, arcos, vallas, gradas, público, techo y cielo.
 // Todo es geometría generada por código y se dibuja en pocas llamadas.
 
+import { BOX_DEPTH, BOX_HALF, CIRCLE, GOAL_H, GOAL_HALF, HALF_L, HALF_W, SMALL_DEPTH, SMALL_HALF, SPOT } from './pitch.js';
 import { Benches, Flags, banners, crowdMotion } from './fans.js';
 
 const BACK = -1; // el público mira hacia +z en su propio eje: la espalda queda en -z
@@ -40,7 +41,7 @@ const C3 = (hex) => BABYLON.Color3.FromHexString(hex);
 /** Puntos de un rectángulo redondeado alrededor del campo, a "o" metros del borde interior. */
 function bowlPath(o, y) {
   const hx = 40 + o;
-  const hz = 57.5 + o;
+  const hz = 60 + o;
   const r = 11 + o;
   const pts = [];
   const corner = (cx, cz, from) => {
@@ -71,8 +72,8 @@ export class Stadium {
     this._sky();
     this._pitch();
     this._markings();
-    this._goal(-50, -1);
-    this._goal(50, 1);
+    this._goal(-HALF_L, -1);
+    this._goal(HALF_L, 1);
     this._boards();
     this._stands();
     this._crowd();
@@ -306,7 +307,7 @@ export class Stadium {
       }
     });
     const W = 88;
-    const L = 121;
+    const L = 126;
     tex.uScale = W / 11;
     tex.vScale = L / 11;
     const mat = this._mat('grassMat', '#ffffff');
@@ -334,8 +335,8 @@ export class Stadium {
         spot((Math.random() - 0.5) * W, (Math.random() - 0.5) * L, r, r, i % 2 ? 'rgba(255,255,235,0.22)' : 'rgba(120,135,90,0.16)');
       }
       for (const s of [-1, 1]) {
-        spot(0, s * 47.5, 5.5, 3.2, 'rgba(196,160,104,0.55)');
-        spot(0, s * 39, 2.2, 2.2, 'rgba(196,165,110,0.35)');
+        spot(0, s * 50, 5.5, 3.2, 'rgba(196,160,104,0.55)');
+        spot(0, s * (HALF_L - SPOT), 2.2, 2.2, 'rgba(196,165,110,0.35)');
       }
       spot(0, 0, 3.4, 3.4, 'rgba(200,175,120,0.3)');
       for (let i = 0; i < 260; i++) {
@@ -357,7 +358,7 @@ export class Stadium {
 
   _markings() {
     const Y = 0.025;
-    const T = 0.075; // media línea
+    const T = 0.06; // media línea: 12 cm, el máximo permitido
     const parts = [];
     const rect = (x0, z0, x1, z1) => {
       const g = BABYLON.MeshBuilder.CreateGround('l', { width: x1 - x0, height: z1 - z0 }, this.scene);
@@ -378,34 +379,34 @@ export class Stadium {
       parts.push(BABYLON.MeshBuilder.CreateRibbon('a', { pathArray: [inner, outer] }, this.scene));
     };
     const dot = (x, z) => {
-      const d = BABYLON.MeshBuilder.CreateDisc('d', { radius: 0.2, tessellation: 16 }, this.scene);
+      const d = BABYLON.MeshBuilder.CreateDisc('d', { radius: 0.13, tessellation: 16 }, this.scene);
       d.rotation.x = Math.PI / 2;
       d.position.set(x, Y, z);
       parts.push(d);
     };
 
-    hLine(-34, 34, 0);
-    vLine(-34, -50, 50);
-    vLine(34, -50, 50);
-    arc(0, 0, 9.15, 0, Math.PI * 2);
+    hLine(-HALF_W, HALF_W, 0);
+    vLine(-HALF_W, -HALF_L, HALF_L);
+    vLine(HALF_W, -HALF_L, HALF_L);
+    arc(0, 0, CIRCLE, 0, Math.PI * 2);
     dot(0, 0);
     for (const s of [-1, 1]) {
-      hLine(-34, 34, s * 50);
+      hLine(-HALF_W, HALF_W, s * HALF_L);
       const box = (half, depth) => {
-        const z = s * (50 - depth);
+        const z = s * (HALF_L - depth);
         hLine(-half, half, z);
-        for (const x of [-half, half]) vLine(x, Math.min(z, s * 50), Math.max(z, s * 50));
+        for (const x of [-half, half]) vLine(x, Math.min(z, s * HALF_L), Math.max(z, s * HALF_L));
       };
-      box(20, 16);
-      box(9.16, 5.5);
-      dot(0, s * 39);
+      box(BOX_HALF, BOX_DEPTH);
+      box(SMALL_HALF, SMALL_DEPTH);
+      dot(0, s * (HALF_L - SPOT));
       // Media luna: solo lo que sobresale del área
-      const half = Math.acos(5 / 9.15);
+      const half = Math.acos((BOX_DEPTH - SPOT) / CIRCLE);
       const mid = s > 0 ? -Math.PI / 2 : Math.PI / 2;
-      arc(0, s * 39, 9.15, mid - half, mid + half);
-      for (const x of [-34, 34]) {
+      arc(0, s * (HALF_L - SPOT), CIRCLE, mid - half, mid + half);
+      for (const x of [-HALF_W, HALF_W]) {
         const a = Math.atan2(-s, -Math.sign(x));
-        arc(x, s * 50, 1, a - Math.PI / 4, a + Math.PI / 4);
+        arc(x, s * HALF_L, 1, a - Math.PI / 4, a + Math.PI / 4);
       }
     }
     const lines = BABYLON.Mesh.MergeMeshes(parts, true, true);
@@ -423,8 +424,8 @@ export class Stadium {
   }
 
   _goal(z, dir) {
-    const W = 3.66;
-    const H = 2.44;
+    const W = GOAL_HALF;
+    const H = GOAL_H;
     const top = 0.9; // fondo de la red arriba
     const low = 2.1; // fondo de la red abajo
     const tube = (path, radius) => BABYLON.MeshBuilder.CreateTube('t', { path, radius, tessellation: 10, cap: 3 }, this.scene);
@@ -561,10 +562,10 @@ export class Stadium {
       this._static(b);
     };
     // La cara visible de un plano mira a -z local: cada valla se gira hacia el campo
-    add(36.6, 0, 102, Math.PI / 2);
-    add(-36.6, 0, 102, -Math.PI / 2);
-    add(0, 54.2, 66, 0);
-    add(0, -54.2, 66, Math.PI);
+    add(36.6, 0, 107, Math.PI / 2);
+    add(-36.6, 0, 107, -Math.PI / 2);
+    add(0, 56.7, 66, 0);
+    add(0, -56.7, 66, Math.PI);
   }
 
   _ring(name, profile, mat) {
@@ -692,7 +693,7 @@ export class Stadium {
     });
     tex.hasAlpha = true;
     tex.uScale = 88 / 2.6;
-    tex.vScale = 121 / 2.6;
+    tex.vScale = 126 / 2.6;
     const d = this.grassMat.detailMap;
     d.texture = tex;
     d.diffuseBlendLevel = 0.55;
@@ -722,7 +723,7 @@ export class Stadium {
           const x = a.x + (b.x - a.x) * along;
           const z = a.z + (b.z - a.z) * along;
           // Escaleras libres cada 14 m
-          const side = Math.abs(x) / 40 > Math.abs(z) / 57.5;
+          const side = Math.abs(x) / 40 > Math.abs(z) / 60;
           const s = side ? z : x;
           if (Math.abs((((s % 14) + 14) % 14) - 7) < 0.65 || Math.random() > density) continue;
           const sector = side ? (x > 0 ? 0 : 1) : (z > 0 ? 2 : 3);

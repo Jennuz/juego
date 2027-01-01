@@ -2,6 +2,7 @@
 import { DIFFICULTIES } from './ai.js';
 import { Club, UPGRADES } from './club.js';
 import { Cup } from './cup.js';
+import { Career } from './career.js';
 import { League } from './league.js';
 import { HOME_KITS } from './players.js';
 import { HOME_NAME, TEAMS, teamById } from './teams.js';
@@ -53,6 +54,19 @@ export class Match {
     this.cup = new Cup();
     this.league = new League();
     this._bind('btnLeague', () => this.openLeague());
+    this.career = new Career();
+    this._bind('btnCareer', () => this.openCareer());
+    $('career').addEventListener('click', (e) => {
+      const el = e.target.closest('button');
+      const c = this.career;
+      if (!el || el.disabled || this.state !== 'career') return;
+      const d = el.dataset;
+      if (d.tab) { c.tab = d.tab; c.pick = null; c.note = ''; }
+      if (d.id) c.tap(Number(d.id));
+      if (d.sell) c.sell();
+      if (d.buy) c.buy(Number(d.buy));
+      this.openCareer();
+    });
     this.club = new Club();
     this.hour = load('fm-time', 'noche');
     if (!TIMES[this.hour]) this.hour = 'noche';
@@ -123,7 +137,7 @@ export class Match {
         $('btnNewCup').textContent = '¿SEGURO? TOCA OTRA VEZ';
         return;
       }
-      if (this.state === 'league') { this.league.start(this.level); this.openLeague(); } else { this.cup.start(this.level); this.openCup(); }
+      if (this.state === 'career') { this.career.start(this.level); this.openCareer(); } else if (this.state === 'league') { this.league.start(this.level); this.openLeague(); } else { this.cup.start(this.level); this.openCup(); }
     });
     this._bind('optRival', () => {
       this.rival = TEAMS[(TEAMS.indexOf(this.rival) + 1) % TEAMS.length];
@@ -132,7 +146,7 @@ export class Match {
     });
     const skip = () => {
       if (this.state === 'intro' && this.introTime > 0.3) { this.endIntro(); return; }
-      if (this.state === 'replay' && this.game.replay.at - this.game.replay.frames[0].t > 0.15) this.endReplay();
+      if (this.state === 'replay' && this.game.replay.seen > 0.25) this.endReplay();
     };
     window.addEventListener('pointerdown', skip);
     window.addEventListener('keydown', (e) => { if (!e.repeat && ['Space', 'Enter', 'KeyJ', 'KeyK'].includes(e.code)) skip(); });
@@ -225,15 +239,16 @@ export class Match {
     // En el torneo cada ronda es un poco más difícil que la anterior
     const inCup = this.mode === 'cup' && this.cup.data;
     const inLeague = this.mode === 'league' && this.league.data;
-    const comp = inCup ? this.cup : inLeague ? this.league : null;
+    const inCareer = this.mode === 'career' && this.career.active;
+    const comp = inCup ? this.cup : inLeague ? this.league : inCareer ? this.career.league : null;
     const team = comp ? comp.rival : this.rival;
-    const base = STRENGTH[comp ? comp.data.level : this.level] + (team.bonus || 0);
+    const base = inCareer ? Math.min(2.7, STRENGTH[this.level] + this.career.boost + (team.bonus || 0)) : STRENGTH[comp ? comp.data.level : this.level] + (team.bonus || 0);
     this.foe = team;
     this.game.setRival(team);
     this.game.ai.setRival(this.state === 'menu' ? 1 : base + (inCup ? this.cup.round * 0.2 - 0.1 : 0), team.style);
     $('nameAway').textContent = team.name;
-    if (!this.playing) this.game.setTime(inCup && this.cup.active ? this._cupHour() : inLeague && this.league.active ? this.league.hour : this.hour);
-    this.game.setClub(this.club);
+    if (!this.playing) this.game.setTime(inCup && this.cup.active ? this._cupHour() : (inLeague || inCareer) && comp.active ? comp.hour : this.hour);
+    this.game.setClub(inCareer ? { kit: this.club.kit, levels: this.career.levels() } : this.club);
     this.audio.setEnabled(this.sound && this.state !== 'paused');
   }
 
@@ -249,17 +264,21 @@ export class Match {
   }
 
   get kind() {
-    return this.mode === 'cup' ? this.cup.roundName : this.mode === 'league' ? `LIGA · ${this.league.roundName}` : 'AMISTOSO';
+    return this.mode === 'cup' ? this.cup.roundName : this.mode === 'league' ? `LIGA · ${this.league.roundName}` : this.mode === 'career' ? `${this.career.division} · ${this.career.league.roundName}` : 'AMISTOSO';
   }
 
   get overlayOpen() {
-    return ['menu', 'paused', 'half', 'over', 'cup', 'club', 'league'].includes(this.state);
+    return ['menu', 'paused', 'half', 'over', 'cup', 'club', 'league', 'career'].includes(this.state);
   }
 
   _primary() {
     if (this.tuning || this.changing) { this._show(...this.shown); return; }
     if (this.state === 'menu') { this.mode = 'friendly'; this.intro(); }
     else if (this.state === 'club') this.toMenu();
+    else if (this.state === 'career') {
+      if (this.career.league.active) this.intro();
+      else { this.career.nextSeason(this.level); this.openCareer(); }
+    }
     else if (this.state === 'cup') {
       if (this.cup.active) this.intro();
       else { this.cup.start(this.level); this.openCup(); }
@@ -269,6 +288,7 @@ export class Match {
     } else if (this.state === 'over') {
       if (this.mode === 'cup') this.openCup();
       else if (this.mode === 'league') this.openLeague();
+      else if (this.mode === 'career') this.openCareer();
       else this.start();
     }
     else if (this.state === 'paused') this.resume();
@@ -303,13 +323,13 @@ export class Match {
     $('overlayTitle').textContent = 'AJUSTES';
     $('overlayText').textContent = '';
     $('btnPlay').textContent = 'LISTO';
-    for (const id of ['overlayStats', 'league', 'bracket', 'club', 'confetti']) $(id).innerHTML = '';
+    for (const id of ['overlayStats', 'league', 'career', 'bracket', 'club', 'confetti']) $(id).innerHTML = '';
     $('btnSubs').hidden = true;
-    for (const id of ['btnCup', 'btnLeague', 'btnClub', 'btnNewCup', 'btnQuit', 'btnCenter', 'optRival', 'optLevel', 'optSettings', 'optKit']) $(id).hidden = true;
+    for (const id of ['btnCup', 'btnCareer', 'btnLeague', 'btnClub', 'btnNewCup', 'btnQuit', 'btnCenter', 'optRival', 'optLevel', 'optSettings', 'optKit']) $(id).hidden = true;
     for (const id of ['optVersion', 'optOffside', 'optVoice', 'optCamera', 'optButtons', 'optSound']) $(id).hidden = false;
     $('optTime').hidden = $('optLook').hidden = this.state !== 'menu';
     $('optLength').hidden = this.state === 'paused' || this.state === 'half';
-    $('overlay').classList.remove('cup', 'stats');
+    $('overlay').classList.remove('cup', 'stats', 'squad');
     $('overlay').classList.add('tuning');
   }
 
@@ -326,6 +346,10 @@ export class Match {
     const cup = this.state === 'cup';
     const club = this.state === 'club';
     const league = this.state === 'league';
+    const career = this.state === 'career';
+    $('career').innerHTML = career ? this.career.html() : '';
+    $('btnCareer').hidden = !menu;
+    $('btnCareer').textContent = this.career.active ? `CARRERA · ${this.career.roundName}` : 'CARRERA';
     $('league').innerHTML = league ? this.league.html() : '';
     $('btnLeague').hidden = !menu;
     $('btnLeague').textContent = this.league.active ? `LIGA · ${this.league.roundName}` : 'LIGA';
@@ -341,15 +365,16 @@ export class Match {
     const left = this.game.ai.home.subs.length - this.bench.plan.size;
     $('btnSubs').hidden = !live || (!left && !this.bench.plan.size);
     $('btnSubs').textContent = this.bench.plan.size ? `CAMBIOS: ${this.bench.plan.size} LISTO${this.bench.plan.size > 1 ? 'S' : ''}` : `CAMBIOS (${left})`;
-    $('optSettings').hidden = club || this.state === 'over';
-    $('overlay').classList.toggle('cup', cup || league);
+    $('optSettings').hidden = club || career || this.state === 'over';
+    $('overlay').classList.toggle('cup', cup || league || career);
+    $('overlay').classList.toggle('squad', career);
     $('overlay').classList.toggle('stats', !!stats || club);
     $('btnCup').hidden = !menu;
     $('btnCup').textContent = this.cup.active ? `TORNEO · ${this.cup.roundName}` : 'TORNEO';
-    $('btnNewCup').hidden = !((cup && this.cup.active) || (league && this.league.active));
+    $('btnNewCup').hidden = !((cup && this.cup.active) || (league && this.league.active) || career);
     $('optRival').hidden = !(menu || (this.state === 'over' && this.mode === 'friendly'));
     const fresh = (cup && !this.cup.active) || (league && !this.league.active);
-    $('optLevel').hidden = club || (this.mode !== 'friendly' && !menu && !fresh);
+    $('optLevel').hidden = club || (!career && this.mode !== 'friendly' && !menu && !fresh);
     $('confetti').innerHTML = '';
     $('btnQuit').hidden = menu || club;
     $('btnCenter').hidden = this.state !== 'paused' || this.half === 4;
@@ -398,6 +423,7 @@ export class Match {
     this.half = 1;
     this.time = 0;
     this.game.setScore(0, 0);
+    this.game.setSquad(null);
     this.game.setDemo(true);
     this._clock();
     const [w, d, l] = this._record();
@@ -420,6 +446,7 @@ export class Match {
   intro() {
     this._clearGoal();
     this.game.setScore(0, 0);
+    this.game.setSquad(this.mode === 'career' ? this.career.lineup() : null);
     this.game.setDemo(false);
     this.state = 'intro';
     this.introTime = 0;
@@ -440,7 +467,7 @@ export class Match {
       const home = side === 'home';
       const card = $('introCard');
       $('introName').textContent = home ? HOME_NAME : this.foe.name;
-      $('introTag').textContent = home ? (this.mode === 'cup' ? `TORNEO · ${this.cup.roundName}` : this.mode === 'league' ? this.kind : 'TU EQUIPO') : this.foe.tag;
+      $('introTag').textContent = home ? (this.mode === 'cup' ? `TORNEO · ${this.cup.roundName}` : this.mode === 'league' || this.mode === 'career' ? this.kind : 'TU EQUIPO') : this.foe.tag;
       card.style.borderColor = home ? '#c8ff45' : this.foe.color;
       card.classList.remove('show');
       void card.offsetWidth; // reinicia la animación
@@ -480,6 +507,26 @@ export class Match {
       this._show(won ? '¡CAMPEÓN DE LIGA!' : `TERMINASTE ${this.league.place}.º`, won ? `${HOME_NAME} GANÓ LA LIGA` : 'LA PRÓXIMA TEMPORADA ES TUYA', 'NUEVA LIGA', false);
       if (won) this._confetti();
     }
+  }
+
+  /** Tu plantel, el mercado y la tabla del modo carrera. */
+  openCareer() {
+    if (!['over', 'menu', 'career'].includes(this.state)) return;
+    const c = this.career;
+    if (!c.active) c.start(this.level);
+    this.state = 'career';
+    this.mode = 'career';
+    const { league } = c;
+    if (league.active) {
+      const r = league.rival;
+      this._show('CARRERA', `TEMPORADA ${c.data.season} · ${c.division} · ${league.roundName} DE 7${league.data.round ? ` · VAS ${league.place}.º` : ''}${c.data.titles ? ` · 🏆 ${c.data.titles}` : ''}`, `JUGAR CONTRA ${r.name}`, false);
+      return;
+    }
+    const end = c.outcome;
+    const title = { campeon: '¡CAMPEÓN DE PRIMERA!', sube: '¡ASCENDISTE A PRIMERA!', baja: 'DESCENDISTE', sigue: `TERMINASTE ${league.place}.º` }[end];
+    if (this.seasonSeen !== c.data.season) { this.seasonSeen = c.data.season; c.tab = 'tabla'; }
+    this._show(title, c.data.division === 2 ? 'LOS DOS PRIMEROS SUBEN A PRIMERA' : 'LOS DOS ÚLTIMOS BAJAN A SEGUNDA', `TEMPORADA ${c.data.season + 1}`, false);
+    if (end === 'campeon' || end === 'sube') this._confetti();
   }
 
   /** Tarjeta en pantalla unos segundos. */
@@ -543,9 +590,11 @@ export class Match {
     this.half = 1;
     this.time = 0;
     this.game.setScore(0, 0);
+    this.game.setSquad(this.mode === 'career' ? this.career.lineup() : null);
     this.game.setDemo(false);
     this.game.ai.matchTime = this.length * 60;
     this.bench.clear();
+    this.game.ai.played = new Set([0, 1, 2, 3, 4, 5]);
     this.game.comment.reset();
     this.game.ai.kickoff('home');
     this._hide();
@@ -619,6 +668,7 @@ export class Match {
     if (!this.game.replay.begin()) { this._afterGoal(); return; }
     this.state = 'replay';
     this.game.cameraCut = true;
+    this.game.ai.agents.forEach((a) => a.ent.ring.setEnabled(false));
     document.body.classList.add('replay');
   }
 
@@ -724,6 +774,18 @@ export class Match {
       return;
     }
     const won = this.club.earn(h, a, STRENGTH[this.level], false);
+    if (this.mode === 'career') {
+      const { ai } = this.game;
+      const tired = ai.home.agents.filter((b) => b.energy < 0.35).map((b) => b.who);
+      const { prize } = this.career.report(h, a, this.scorers, [...ai.played], tired);
+      if (!this.career.league.active && this.career.outcome === 'campeon') {
+        save('fm-trophies', (Number(load('fm-trophies', 0)) || 0) + 1);
+        this.audio.goal(true);
+      }
+      this.seasonSeen = 0;
+      this._show(title, `${this._scoreLine()} · +$${prize}`, 'VER PLANTEL', true);
+      return;
+    }
     this._show(title, `${this._scoreLine()} · +${won} PUNTOS`, 'REVANCHA', true);
   }
 

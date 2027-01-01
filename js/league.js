@@ -3,16 +3,18 @@ import { HOME_NAME, TEAMS, nameOf, teamById } from './teams.js';
 
 const KEY = 'fm-league';
 const YOU = 'you';
-const IDS = [YOU, ...TEAMS.map((t) => t.id)];
-export const ROUNDS = IDS.length - 1;
+export const ROUNDS = TEAMS.length;
 const HOURS = ['dia', 'tarde', 'noche', 'lluvia', 'tarde', 'dia', 'noche'];
-const FORCE = { titanio: 2.3, brasas: 1.7, nebulosa: 1.6 };
+const FORCE = { titanio: 2.3, brasas: 1.7, nebulosa: 1.6, acero: 1.7, condor: 1.9 };
 
 export class League {
-  constructor() {
+  constructor(key = KEY, teams = TEAMS) {
+    this.key = key;
+    this.teams = teams;
+    const IDS = this.ids = [YOU, ...teams.map((t) => t.id)];
     this.data = null;
     try {
-      const d = JSON.parse(localStorage.getItem(KEY));
+      const d = JSON.parse(localStorage.getItem(this.key));
       const ok = d && Array.isArray(d.rounds) && d.rounds.length === ROUNDS && Number.isInteger(d.round)
         && d.round >= 0 && d.round <= ROUNDS && d.table && IDS.every((id) => d.table[id]) && d.goals;
       if (ok) this.data = d;
@@ -32,13 +34,14 @@ export class League {
   }
 
   start(level) {
-    // El campeón queda para la última fecha
-    const rest = TEAMS.map((t) => t.id).filter((id) => id !== 'titanio');
+    // El más fuerte queda para la última fecha
+    const boss = this.teams[this.teams.length - 1].id;
+    const rest = this.teams.map((t) => t.id).filter((id) => id !== boss);
     for (let i = rest.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [rest[i], rest[j]] = [rest[j], rest[i]];
     }
-    let ring = [...rest, 'titanio'];
+    let ring = [...rest, boss];
     const rounds = [];
     for (let r = 0; r < ROUNDS; r++) {
       const list = [[YOU, ring[0]]];
@@ -47,7 +50,7 @@ export class League {
       ring = [...ring.slice(1), ring[0]];
     }
     const table = {};
-    for (const id of IDS) table[id] = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 };
+    for (const id of this.ids) table[id] = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 };
     this.data = { level, round: 0, rounds, table, goals: {} };
     this._save();
   }
@@ -93,13 +96,13 @@ export class League {
 
   order() {
     const t = this.data.table;
-    return IDS.slice().sort((a, b) => t[b].p - t[a].p || (t[b].gf - t[b].ga) - (t[a].gf - t[a].ga) || t[b].gf - t[a].gf || (b === YOU) - (a === YOU));
+    return this.ids.slice().sort((a, b) => t[b].p - t[a].p || (t[b].gf - t[b].ga) - (t[a].gf - t[a].ga) || t[b].gf - t[a].gf || (b === YOU) - (a === YOU));
   }
 
   get place() { return this.order().indexOf(YOU) + 1; }
 
   _save() {
-    try { localStorage.setItem(KEY, JSON.stringify(this.data)); } catch { /* sin almacenamiento */ }
+    try { localStorage.setItem(this.key, JSON.stringify(this.data)); } catch { /* sin almacenamiento */ }
   }
 
   html() {
@@ -112,7 +115,7 @@ export class League {
     }).join('');
     const top = Object.entries(this.data.goals).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([key, n]) => {
       const [id, who] = key.split(':');
-      return `<li class="${id === YOU ? 'you' : ''}"><i style="background:${info(id).color}"></i>${nameOf(id, Number(who))}<b>${n}</b></li>`;
+      return `<li class="${id === YOU ? 'you' : ''}"><i style="background:${info(id).color}"></i>${/^\d+$/.test(who) ? nameOf(id, Number(who)) : who}<b>${n}</b></li>`;
     }).join('');
     return `<table><thead><tr><th></th><th>EQUIPO</th><th>PJ</th><th>G</th><th>E</th><th>P</th><th>DIF</th><th>PTS</th></tr></thead><tbody>${rows}</tbody></table>`
       + `<section><h2>GOLEADORES</h2><ol>${top || '<li>AÚN NO HAY GOLES</li>'}</ol></section>`;

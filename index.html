@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Football Match">
   <link rel="manifest" href="manifest.json">
-  <title>Football Match — Prototype 0.18</title>
+  <title>Football Match — Prototype 0.19</title>
   <link rel="stylesheet" href="css/main.css">
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
@@ -80,10 +80,12 @@
       <div id="overlayStats"></div>
       <div id="bracket"></div>
       <div id="club"></div>
-      <div id="league"></div>
+      <div id="league" class="league"></div>
+      <div id="career"></div>
       <div id="bench"></div>
       <div class="main-actions">
         <button class="play" id="btnPlay" type="button">AMISTOSO</button>
+        <button class="play alt" id="btnCareer" type="button">CARRERA</button>
         <button class="play alt" id="btnCup" type="button">TORNEO</button>
         <button class="play alt" id="btnLeague" type="button">LIGA</button>
         <button class="play alt" id="btnClub" type="button">MI EQUIPO</button>
@@ -107,7 +109,7 @@
         <button class="mini-btn" id="btnNewCup" type="button" hidden>EMPEZAR DE NUEVO</button>
         <button class="mini-btn" id="btnQuit" type="button" hidden>SALIR AL MENÚ</button>
       </div>
-      <div class="version">PROTOTYPE 0.18</div>
+      <div class="version">PROTOTYPE 0.19</div>
       <p class="keys">TECLADO · WASD O FLECHAS: MOVER · J: PASE (MANTENER: POR ARRIBA) O CAMBIAR · K: TIRO (MANTENER PARA MÁS FUERZA) O BARRIDA · L: REGATE · SHIFT: SPRINT · ESC: PAUSA</p>
     </div>
   </div>
