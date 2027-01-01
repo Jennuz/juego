@@ -1,3 +1,5 @@
+import { MatchAI, DIFFICULTIES } from './ai.js';
+
 export const MODEL_URLS = {
   home: new URL('../assets/team-home.glb', import.meta.url).href,
   away: new URL('../assets/team-away.glb', import.meta.url).href
@@ -30,13 +32,9 @@ export class FootballGame {
     this.scoreAway = 0;
     this.seconds = 0;
     this.matchTime = 0;
-    this.lastKickTime = 0;
+    this.simTime = 0;
+    this.lastKickTime = -1;
     this.goalCooldown = 0;
-
-    // Estado de posesión / pase para la IA de compañeros
-    this.passTarget = null;
-    this.passTimer = 0;
-    this.aiKickCooldown = 0;
 
     this.playerVel = new BABYLON.Vector3(0, 0, 0);
     this.ballVel = new BABYLON.Vector3(0, 0, 0);
@@ -51,6 +49,7 @@ export class FootballGame {
     this.teammates = [];
     this.opponents = [];
     this.keeper = null;
+    this.homeKeeper = null;
 
     this._setupLighting();
     this._buildStadium();
@@ -59,6 +58,7 @@ export class FootballGame {
     this._buildBall();
     this._buildAimIndicator();
     this._setupCamera();
+    this._setupAI();
 
     this.controls.onPass = () => this.kick(17.5, 1.8, true);
     this.controls.onShoot = () => this.kick(29.5, 6.2, false);
@@ -69,9 +69,7 @@ export class FootballGame {
 
   resetBallToCenter() {
     this.ball.position.set(0, this.ballRadius, 0);
-    this.ballVel.set(0, 0, 0);
-    this.passTarget = null;
-    this.passTimer = 0;
+    this.ai.release();
     this.goalCooldown = 1.2;
   }
 
@@ -375,7 +373,6 @@ export class FootballGame {
       legs,
       ring,
       ringMat,
-      homePos: new BABYLON.Vector3(0, 0, 0),
       vel: new BABYLON.Vector3(0, 0, 0),
       usingGlb: false
     };
@@ -400,28 +397,14 @@ export class FootballGame {
 
     this.playerEntity = this._createCharacterMesh('user_player', { ...homeStyle, isUser: true });
     this.player = this.playerEntity.root;
-    this.legs = this.playerEntity.legs;
     this.player.position.set(0, 0, 14);
 
-    const mateCoords = [
-      [-14, 22], [14, 22], [-10, 2], [12, 4]
-    ];
-    mateCoords.forEach(([x, z], idx) => {
-      const ent = this._createCharacterMesh(`mate_${idx}`, { ...homeStyle, isUser: false });
-      ent.root.position.set(x, 0, z);
-      ent.homePos = new BABYLON.Vector3(x, 0, z);
-      this.teammates.push(ent);
-    });
-
-    const oppCoords = [
-      [-12, -8], [12, -8], [0, -18], [-16, -28], [16, -28]
-    ];
-    oppCoords.forEach(([x, z], idx) => {
-      const ent = this._createCharacterMesh(`opp_${idx}`, { ...awayStyle, isUser: false });
-      ent.root.position.set(x, 0, z);
-      ent.homePos = new BABYLON.Vector3(x, 0, z);
-      this.opponents.push(ent);
-    });
+    for (let idx = 0; idx < 4; idx++) {
+      this.teammates.push(this._createCharacterMesh(`mate_${idx}`, { ...homeStyle, isUser: false }));
+    }
+    for (let idx = 0; idx < 5; idx++) {
+      this.opponents.push(this._createCharacterMesh(`opp_${idx}`, { ...awayStyle, isUser: false }));
+    }
 
     this.keeper = this._createCharacterMesh('keeper_away', {
       shirtColor: new BABYLON.Color3(0.92, 0.42, 0.12),
@@ -431,8 +414,69 @@ export class FootballGame {
       bootColor: new BABYLON.Color3(0.98, 0.98, 0.98),
       isUser: false
     });
-    this.keeper.root.position.set(0, 0, -47.5);
-    this.keeper.homePos = new BABYLON.Vector3(0, 0, -47.5);
+    this.homeKeeper = this._createCharacterMesh('keeper_home', {
+      ...homeStyle,
+      shirtColor: new BABYLON.Color3(0.20, 0.70, 0.42),
+      isUser: false
+    });
+    this.keeper.isKeeper = true;
+    this.homeKeeper.isKeeper = true;
+    this.everyone = [this.playerEntity, ...this.teammates, this.homeKeeper, ...this.opponents, this.keeper];
+  }
+
+  _setupAI() {
+    const [m0, m1, m2, m3] = this.teammates;
+    const [o0, o1, o2, o3, o4] = this.opponents;
+    // x = banda, u = avance (-50 arco propio, +50 arco rival)
+    this.ai = new MatchAI({
+      ball: this.ball,
+      ballVel: this.ballVel,
+      ballRadius: this.ballRadius,
+      home: [
+        { ent: this.playerEntity, role: 'MF', x: 0, u: -8, user: true },
+        { ent: m0, role: 'DF', x: -11, u: -24 },
+        { ent: m1, role: 'DF', x: 11, u: -24 },
+        { ent: m2, role: 'FW', x: -15, u: 10 },
+        { ent: m3, role: 'FW', x: 15, u: 10 },
+        { ent: this.homeKeeper, role: 'GK', x: 0, u: -48 }
+      ],
+      away: [
+        { ent: o0, role: 'DF', x: -11, u: -24 },
+        { ent: o1, role: 'DF', x: 11, u: -24 },
+        { ent: o2, role: 'MF', x: 0, u: -8 },
+        { ent: o3, role: 'FW', x: -14, u: 10 },
+        { ent: o4, role: 'FW', x: 14, u: 10 },
+        { ent: this.keeper, role: 'GK', x: 0, u: -48 }
+      ],
+      onEvent: (type, agent) => this._onMatchEvent(type, agent)
+    });
+
+    this.ai.agents.forEach((a) => { a.ent.agent = a; });
+
+    const btn = document.getElementById('btnLevel');
+    const keys = Object.keys(DIFFICULTIES);
+    let level = 'normal';
+    try { level = localStorage.getItem('fm-level') || level; } catch { /* sin almacenamiento */ }
+    if (!DIFFICULTIES[level]) level = 'normal';
+    const apply = () => {
+      this.ai.setDifficulty(level);
+      if (btn) btn.textContent = `RIVAL: ${DIFFICULTIES[level].label}`;
+    };
+    apply();
+    this.controls.onLevel = () => {
+      level = keys[(keys.indexOf(level) + 1) % keys.length];
+      try { localStorage.setItem('fm-level', level); } catch { /* sin almacenamiento */ }
+      apply();
+    };
+  }
+
+  _onMatchEvent(type, agent) {
+    const home = agent.team.name === 'home';
+    if (type === 'save') this._setHint(home ? '¡ATAJÓ TU PORTERO!' : '¡ATAJÓ EL PORTERO RIVAL!');
+    else if (type === 'tackle') this._setHint(home ? '¡BALÓN RECUPERADO!' : 'EL RIVAL RECUPERÓ EL BALÓN');
+    else if (type === 'shot' && !agent.user) this._setHint(home ? '¡DISPARA TU COMPAÑERO!' : '¡DISPARA EL RIVAL!');
+    else if (type === 'passCompleted' && agent.user) this._setHint('LA TIENES TÚ');
+    else if (type === 'passCompleted' && home) this._setHint('TOCA PASE PARA PEDIR EL BALÓN');
   }
 
   _splitUrl(url) {
@@ -488,7 +532,7 @@ export class FootballGame {
   // Los modelos no tienen esqueleto: simula la carrera con rebote, vaivén e inclinación
   _updateGlbSway(dt) {
     if (dt <= 0) return;
-    for (const ent of [this.playerEntity, ...this.teammates, ...this.opponents, this.keeper]) {
+    for (const ent of this.everyone) {
       if (!ent.glbPivot) continue;
       const pos = ent.root.position;
       const speed = Math.hypot(pos.x - ent.lastPos.x, pos.z - ent.lastPos.z) / dt;
@@ -501,8 +545,8 @@ export class FootballGame {
       const swing = Math.sin(ent.swayPhase);
       ent.glbPivot.position.y = Math.abs(swing) * 0.07 * ent.swayAmount;
       ent.glbPivot.rotation.z = swing * 0.07 * ent.swayAmount;
-      // El portero se mueve de lado, así que no se inclina hacia adelante
-      ent.glbPivot.rotation.x = ent === this.keeper ? 0 : 0.12 * ent.swayAmount;
+      // Los porteros se mueven de lado, así que no se inclinan hacia adelante
+      ent.glbPivot.rotation.x = ent.isKeeper ? 0 : 0.12 * ent.swayAmount;
     }
   }
 
@@ -522,7 +566,7 @@ export class FootballGame {
     };
 
     const [okHome, okAway] = await Promise.all([
-      loadTeam(MODEL_URLS.home, [this.playerEntity, ...this.teammates], 'LOCAL'),
+      loadTeam(MODEL_URLS.home, [this.playerEntity, ...this.teammates, this.homeKeeper], 'LOCAL'),
       loadTeam(MODEL_URLS.away, [...this.opponents, this.keeper], 'RIVAL')
     ]);
 
@@ -576,63 +620,26 @@ export class FootballGame {
     return dir;
   }
 
-  _selectBestPassTarget(passDir) {
-    let bestMate = null;
-    let bestScore = -Infinity;
-
-    for (const mate of this.teammates) {
-      const toMate = mate.root.position.subtract(this.ball.position);
-      toMate.y = 0;
-      const dist = toMate.length();
-      if (dist < 2.0 || dist > 38) continue;
-
-      const dot = BABYLON.Vector3.Dot(toMate.normalize(), passDir);
-      if (dot > 0.35) {
-        const score = dot * 20 - dist * 0.35;
-        if (score > bestScore) {
-          bestScore = score;
-          bestMate = mate;
-        }
-      }
-    }
-    return bestMate;
-  }
-
   kick(power, loft, isPass) {
-    const now = performance.now();
-    if (now - this.lastKickTime < 250) return;
-
-    const toBall = this.ball.position.subtract(this.player.position);
-    toBall.y = 0;
-    if (toBall.length() > 2.6) return;
-
-    this.lastKickTime = now;
-
-    let dir;
-    if (this.controls.aim.active) {
-      dir = this._cameraRelativeDir(this.controls.aim.x, this.controls.aim.y).normalize();
-    } else if (isPass && this.teammates.length > 0) {
-      const targetMate = this.teammates.reduce((best, cur) =>
-        cur.root.position.z < best.root.position.z ? cur : best
-      );
-      dir = targetMate.root.position.subtract(this.ball.position);
-      dir.y = 0;
-      dir.normalize();
-    } else {
-      dir = new BABYLON.Vector3(Math.sin(this.player.rotation.y), 0, Math.cos(this.player.rotation.y)).normalize();
+    if (this.simTime - this.lastKickTime < 0.25) return;
+    if (!this.ai.userCanKick()) {
+      // Sin balón, PASE sirve para pedirlo
+      if (isPass && this.ai.callForPass()) {
+        this.lastKickTime = this.simTime;
+        this._setHint('¡PEDISTE EL BALÓN!');
+      }
+      return;
     }
+    this.lastKickTime = this.simTime;
 
-    this.ballVel.x = dir.x * power;
-    this.ballVel.z = dir.z * power;
-    this.ballVel.y = loft;
+    const dir = this.controls.aim.active
+      ? this._cameraRelativeDir(this.controls.aim.x, this.controls.aim.y).normalize()
+      : new BABYLON.Vector3(Math.sin(this.player.rotation.y), 0, Math.cos(this.player.rotation.y));
 
-    if (isPass) {
-      this.passTarget = this._selectBestPassTarget(dir);
-      this.passTimer = this.passTarget ? 3.2 : 0;
-    } else {
-      this.passTarget = null;
-      this.passTimer = 0;
-    }
+    if (isPass && this.ai.userPass(dir)) return;
+
+    this.ballVel.set(dir.x * power, loft, dir.z * power);
+    this.ai.userKicked();
   }
 
   start() {
@@ -643,121 +650,41 @@ export class FootballGame {
     });
   }
 
-  _updateAI(dt) {
-    if (this.aiKickCooldown > 0) this.aiKickCooldown = Math.max(0, this.aiKickCooldown - dt);
-    if (this.passTimer > 0) {
-      this.passTimer -= dt;
-      if (this.passTimer <= 0) this.passTarget = null;
-    }
-
-    // Portero rival
-    if (this.keeper) {
-      const targetX = BABYLON.Scalar.Clamp(this.ball.position.x * 0.55, -3.3, 3.3);
-      this.keeper.root.position.x = BABYLON.Scalar.Lerp(this.keeper.root.position.x, targetX, Math.min(1, dt * 5));
-      this.keeper.root.position.z = -47.8;
-
-      const distKeeper = BABYLON.Vector3.Distance(this.keeper.root.position, this.ball.position);
-      if (distKeeper < 1.35 && this.ball.position.y < 2.2) {
-        this.ballVel.set((Math.random() - 0.5) * 8, 5.5, 17.5);
-        this.passTarget = null;
+  _updateRingsAndLegs() {
+    for (const mate of [...this.teammates, this.homeKeeper]) {
+      const a = mate.agent;
+      const lit = this.ai.owner === a || this.ai.receiver === a;
+      if (mate.ringLit !== lit) {
+        mate.ringLit = lit;
+        mate.ringMat.emissiveColor = lit
+          ? new BABYLON.Color3(0.22, 0.74, 0.97)
+          : new BABYLON.Color3(0.1, 0.14, 0.12);
+        mate.ringMat.alpha = lit ? 0.85 : 0.25;
       }
     }
-
-    // Compañeros con IA: buscar pase, conducir, rematar o devolver
-    for (const mate of this.teammates) {
-      const isReceiver = this.passTarget === mate;
-      const toBall = this.ball.position.subtract(mate.root.position);
-      toBall.y = 0;
-      const distBall = toBall.length();
-
-      // Ilumina el anillo si este compañero va a buscar tu pase
-      mate.ringMat.emissiveColor = isReceiver
-        ? new BABYLON.Color3(0.22, 0.74, 0.97)
-        : new BABYLON.Color3(0.1, 0.14, 0.12);
-      mate.ringMat.alpha = isReceiver ? 0.85 : 0.25;
-
-      let targetPos;
-      let moveSpeed = 4.6;
-
-      if (isReceiver || (distBall < 10.5 && this.ball.position.z < mate.root.position.z + 6)) {
-        // Corre a buscar el balón / pase
-        targetPos = this.ball.position.clone();
-        moveSpeed = isReceiver ? 7.8 : 6.2;
-      } else {
-        // Se desmarca acompañando la jugada hacia el arco rival
-        targetPos = mate.homePos.clone();
-        targetPos.z = BABYLON.Scalar.Clamp(this.player.position.z + (mate.homePos.z - 14) * 0.65, -42, 40);
-      }
-
-      const delta = targetPos.subtract(mate.root.position);
-      delta.y = 0;
-      if (delta.length() > 0.9) {
-        const dir = delta.normalize();
-        mate.root.position.addInPlace(dir.scale(moveSpeed * dt));
-        mate.root.rotation.y = Math.atan2(dir.x, dir.z);
-
-        if (!mate.usingGlb) {
-          const p = performance.now() * 0.011;
-          mate.legs[0].rotation.x = Math.sin(p) * 0.5;
-          mate.legs[1].rotation.x = -Math.sin(p) * 0.5;
-        }
-      }
-
-      // Cuando el compañero llega al balón: remata al arco o te la devuelve
-      if (distBall < 1.35 && this.ball.position.y < 1.1 && this.aiKickCooldown <= 0 && (performance.now() - this.lastKickTime) > 350) {
-        this.aiKickCooldown = 0.7;
-        this.passTarget = null;
-
-        if (mate.root.position.z < -18) {
-          // Está cerca del arco rival -> Disparo directo
-          const goalTarget = new BABYLON.Vector3((Math.random() - 0.5) * 4.5, 0, -50);
-          const shotDir = goalTarget.subtract(this.ball.position).normalize();
-          this.ballVel.set(shotDir.x * 24, 3.8, shotDir.z * 24);
-          this._setHint('¡TU COMPAÑERO DISPARÓ AL ARCO!');
-        } else {
-          // Está lejos -> Devuelve pase hacia ti
-          const backDir = this.player.position.subtract(this.ball.position);
-          backDir.y = 0;
-          backDir.normalize();
-          this.ballVel.set(backDir.x * 15, 1.5, backDir.z * 15);
-          this._setHint('¡PASE DE VUELTA DE TU COMPAÑERO!');
-        }
-      }
+    for (const a of this.ai.agents) {
+      if (a.ent.usingGlb) continue;
+      const swing = Math.min(1, Math.hypot(a.vel.x, a.vel.z) / 5) * 0.55;
+      const phase = Math.sin(this.simTime * 12) * swing;
+      a.ent.legs[0].rotation.x = phase;
+      a.ent.legs[1].rotation.x = -phase;
     }
+  }
 
-    // Rivales presionan y despejan
-    for (const opp of this.opponents) {
-      const toBall = this.ball.position.subtract(opp.root.position);
-      toBall.y = 0;
-      const dist = toBall.length();
-      const target = dist < 16 ? this.ball.position.clone() : opp.homePos.clone();
-
-      const delta = target.subtract(opp.root.position);
-      delta.y = 0;
-      if (delta.length() > 1.0) {
-        const dir = delta.normalize();
-        opp.root.position.addInPlace(dir.scale((dist < 16 ? 4.9 : 3.2) * dt));
-        opp.root.rotation.y = Math.atan2(dir.x, dir.z);
-
-        if (!opp.usingGlb) {
-          const p = performance.now() * 0.01;
-          opp.legs[0].rotation.x = Math.sin(p) * 0.45;
-          opp.legs[1].rotation.x = -Math.sin(p) * 0.45;
-        }
-      }
-
-      if (dist < 1.1 && this.ball.position.y < 0.9 && this.aiKickCooldown <= 0 && (performance.now() - this.lastKickTime) > 450) {
-        this.aiKickCooldown = 0.7;
-        this.passTarget = null;
-        const clearDir = new BABYLON.Vector3((Math.random() - 0.5) * 0.8, 0, 1).normalize();
-        this.ballVel.set(clearDir.x * 12, 2.2, clearDir.z * 12);
-      }
-    }
+  _goal(byHome) {
+    if (byHome) this.scoreHome += 1;
+    else this.scoreAway += 1;
+    this.scoreEl.textContent = `${this.scoreHome} — ${this.scoreAway}`;
+    this.goalCooldown = 1.2;
+    this.playerVel.set(0, 0, 0);
+    this.ai.kickoff(byHome ? 'away' : 'home');
+    this._setHint(byHome ? '¡GOOOL! SACA EL RIVAL' : 'GOL DEL RIVAL · SACAS TÚ');
   }
 
   _update(dt) {
     if (this.goalCooldown > 0) this.goalCooldown = Math.max(0, this.goalCooldown - dt);
 
+    this.simTime += dt;
     this.seconds += dt;
     if (this.seconds >= 1) {
       this.seconds -= 1;
@@ -769,7 +696,9 @@ export class FootballGame {
 
     // 1. Movimiento jugador principal
     const desiredDir = this._cameraRelativeDir(this.controls.move.x, this.controls.move.y);
-    const maxSpeed = this.controls.sprinting ? 11.8 : 7.0;
+    const hasBall = this.ai.owner === this.ai.user;
+    // Con el balón se corre algo menos, para que los rivales puedan alcanzarte
+    const maxSpeed = this.controls.sprinting ? (hasBall ? 9.2 : 10.4) : 7.0;
     const desiredVel = desiredDir.scale(maxSpeed);
 
     this.playerVel = BABYLON.Vector3.Lerp(this.playerVel, desiredVel, Math.min(1, dt * 12));
@@ -781,36 +710,18 @@ export class FootballGame {
     const speed = Math.hypot(this.playerVel.x, this.playerVel.z);
     if (speed > 0.35) {
       this.player.rotation.y = Math.atan2(this.playerVel.x, this.playerVel.z);
-      if (!this.playerEntity.usingGlb) {
-        const freq = this.controls.sprinting ? 15 : 10;
-        const phase = performance.now() * 0.001 * freq;
-        this.legs[0].rotation.x = Math.sin(phase) * 0.55;
-        this.legs[1].rotation.x = -Math.sin(phase) * 0.55;
-      }
-    } else if (!this.playerEntity.usingGlb) {
-      this.legs[0].rotation.x *= 0.85;
-      this.legs[1].rotation.x *= 0.85;
     }
+    this.ai.user.vel.x = this.playerVel.x;
+    this.ai.user.vel.z = this.playerVel.z;
+    this.ai.user.sprinting = this.controls.sprinting && speed > 7;
 
-    // 2. Conducción manual
-    const toBall = this.ball.position.subtract(this.player.position);
-    toBall.y = 0;
-    const distToBall = toBall.length();
-    const canDribble = (performance.now() - this.lastKickTime) > 220;
-
-    if (canDribble && distToBall < 1.3 && this.ball.position.y < 0.95 && speed > 0.45) {
-      const forward = new BABYLON.Vector3(Math.sin(this.player.rotation.y), 0, Math.cos(this.player.rotation.y));
-      const dribbleTarget = this.player.position.add(forward.scale(0.95));
-      const pull = dribbleTarget.subtract(this.ball.position);
-      this.ballVel.x = BABYLON.Scalar.Lerp(this.ballVel.x, pull.x * 11.5 + this.playerVel.x * 0.7, Math.min(1, dt * 13));
-      this.ballVel.z = BABYLON.Scalar.Lerp(this.ballVel.z, pull.z * 11.5 + this.playerVel.z * 0.7, Math.min(1, dt * 13));
-    }
-
-    // 3. IA
-    this._updateAI(dt);
+    // 2. IA de ambos equipos, posesión y conducción del balón
+    this.ai.update(dt);
+    this._updateRingsAndLegs();
     this._updateGlbSway(dt);
 
-    // 4. Física balón
+    // 3. Física balón
+    const prevBallZ = this.ball.position.z;
     this.ball.position.addInPlace(this.ballVel.scale(dt));
     this.ball.rotation.x += this.ballVel.z * dt * 1.8;
     this.ball.rotation.z -= this.ballVel.x * dt * 1.8;
@@ -842,17 +753,17 @@ export class FootballGame {
       this.ballVel.z *= -0.65;
     }
 
-    if (this.goalCooldown <= 0 && this.ball.position.z < -49.6 && Math.abs(this.ball.position.x) < 3.6 && this.ball.position.y < 2.45) {
-      this.scoreHome += 1;
-      this.scoreEl.textContent = `${this.scoreHome} — ${this.scoreAway}`;
-      this.resetBallToCenter();
+    // 4. Gol: solo si cruza la línea desde dentro del campo
+    const line = this.fieldHalfL - 0.4;
+    const ballZ = this.ball.position.z;
+    if (this.goalCooldown <= 0 && Math.abs(prevBallZ) <= line && Math.abs(ballZ) > line
+      && Math.abs(this.ball.position.x) < 3.6 && this.ball.position.y < 2.45) {
+      this._goal(ballZ < 0);
     }
 
-    if (this.goalCooldown <= 0 && this.ball.position.z > 49.6 && Math.abs(this.ball.position.x) < 3.6 && this.ball.position.y < 2.45) {
-      this.scoreAway += 1;
-      this.scoreEl.textContent = `${this.scoreHome} — ${this.scoreAway}`;
-      this.resetBallToCenter();
-    }
+    const toBall = this.ball.position.subtract(this.player.position);
+    toBall.y = 0;
+    const distToBall = toBall.length();
 
     // 5. Flecha de apuntado
     if (this.controls.aim.active && distToBall < 4.8) {
