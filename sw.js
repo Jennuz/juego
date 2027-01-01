@@ -1,4 +1,4 @@
-const CACHE_NAME = 'football-match-v0.11.0';
+const CACHE_NAME = 'football-match-v0.11.1';
 const ASSETS = [
   './',
   './index.html',
@@ -20,7 +20,7 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' }))))
   );
   self.skipWaiting();
 });
@@ -40,8 +40,12 @@ self.addEventListener('fetch', (event) => {
   // No cachear archivos .glb pesados en el Service Worker
   if (event.request.url.endsWith('.glb')) return;
 
+  // Los archivos del juego se confirman siempre con el servidor: así no se mezclan dos versiones
+  const own = new URL(event.request.url).origin === self.location.origin;
+  const request = own ? fetch(event.request.url, { cache: 'no-cache' }) : fetch(event.request);
+
   event.respondWith(
-    fetch(event.request)
+    request
       .then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
           const copy = response.clone();
