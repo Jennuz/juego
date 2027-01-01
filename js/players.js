@@ -16,7 +16,26 @@ const LOOKS = [
 ];
 const NUMBERS = [10, 2, 4, 7, 9, 1];
 
-export const HOME_KIT = { shirt: '#f4f4f2', trim: '#d3202e', shorts: '#15233f', socks: '#f4f4f2', number: '#15233f', pattern: 'sash', boots: '#c8ff45' };
+// Uniformes de tu equipo. need: puntos totales para desbloquearlos
+export const HOME_KITS = [
+  { name: 'CLÁSICO', need: 0, shirt: '#f4f4f2', trim: '#d3202e', shorts: '#15233f', socks: '#f4f4f2', number: '#15233f', pattern: 'sash', boots: '#c8ff45' },
+  { name: 'COBRE', need: 40, shirt: '#b9582a', trim: '#f2dcc0', shorts: '#3a2016', socks: '#b9582a', number: '#fff3e2', pattern: 'band', boots: '#f2dcc0' },
+  { name: 'MARINO', need: 100, shirt: '#1d3f8f', trim: '#f4f4f2', shorts: '#f4f4f2', socks: '#1d3f8f', number: '#ffffff', pattern: 'hoops', boots: '#ff5a3c' },
+  { name: 'NEÓN', need: 200, shirt: '#16181d', trim: '#c8ff45', shorts: '#16181d', socks: '#c8ff45', number: '#c8ff45', pattern: 'stripes', boots: '#c8ff45' },
+  { name: 'LEYENDA', need: 350, shirt: '#fbf6e6', trim: '#d8b45a', shorts: '#fbf6e6', socks: '#fbf6e6', number: '#7a5a12', pattern: 'halves', boots: '#d8b45a' }
+];
+
+/** Diferencia de color entre dos camisetas (0 iguales, 1 opuestas). */
+function contrast(a, b) {
+  const c = [a, b].map((h) => BABYLON.Color3.FromHexString(h));
+  return Math.hypot(c[0].r - c[1].r, c[0].g - c[1].g, c[0].b - c[1].b) / 1.73;
+}
+/** Si tu uniforme se confunde con el del rival, usas el primero que no. */
+export function homeKitFor(index, rival) {
+  const mine = HOME_KITS[index];
+  if (contrast(mine.shirt, rival.shirt) > 0.3) return mine;
+  return contrast(HOME_KITS[0].shirt, rival.shirt) > 0.3 ? HOME_KITS[0] : HOME_KITS[2];
+}
 const HOME_GK = { shirt: '#ff8a1f', trim: '#1b1b1b', shorts: '#1b1b1b', socks: '#ff8a1f', number: '#1b1b1b', pattern: 'plain', boots: '#ffffff' };
 const AWAY_GK = { shirt: '#3d4653', trim: '#c9d4dd', shorts: '#3d4653', socks: '#3d4653', number: '#ffffff', pattern: 'plain', boots: '#ffffff' };
 
@@ -81,7 +100,7 @@ function paintKit(ctx, kit, number, detail) {
   fill(kit.trim, 0, 796, 470, 34);
   fill(kit.trim, 0, 846, 470, 10);
   fill(kit.boots, 474, 796, 320, 228);
-  fill('#ffffff', 870, 300, 154, 150);
+  fill('#ffffff', 800, 800, 224, 224); // ojos
   ctx.globalCompositeOperation = 'multiply';
   ctx.drawImage(detail, 0, 0, SIZE, SIZE);
   ctx.globalCompositeOperation = 'source-over';
@@ -123,6 +142,13 @@ export class PlayerFactory {
     m.specularColor = new BABYLON.Color3(shine, shine, shine);
     m.specularPower = power;
     m.emissiveColor = new BABYLON.Color3(0.1, 0.1, 0.11); // luz rebotada, suaviza las sombras de la cara
+    // Borde iluminado, como con los reflectores a contraluz
+    const rim = new BABYLON.FresnelParameters();
+    rim.bias = 0.25;
+    rim.power = 2.6;
+    rim.leftColor = new BABYLON.Color3(4.2, 4.4, 5);
+    rim.rightColor = BABYLON.Color3.White();
+    m.emissiveFresnelParameters = rim;
     return m;
   }
 
@@ -183,7 +209,7 @@ export class PlayerFactory {
     tex.update(false);
   }
 
-  paintHome() { for (let i = 0; i < 6; i++) this.paint(i, i === 5 ? HOME_GK : HOME_KIT); }
+  paintHome(kit) { for (let i = 0; i < 6; i++) this.paint(i, i === 5 ? HOME_GK : kit); }
 
   paintAway(kit) { for (let i = 6; i < 12; i++) this.paint(i, i === 11 ? { ...AWAY_GK, ...kit.keeper } : kit); }
 }
@@ -196,6 +222,7 @@ const BONES = [
 ];
 const KICK_TIME = 0.46;
 const JUMP_TIME = 0.55;
+const SKILL_TIME = 0.46;
 const RAD = Math.PI / 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mix = (a, b, k) => a + (b - a) * k;
@@ -233,6 +260,7 @@ export class PlayerAnimator {
     this.party = Math.floor(Math.random() * 3);
     this.kick = 0;
     this.jump = 0;
+    this.skill = 0;
     this.w = { move: 0, run: 0, slide: 0, dive: 0, happy: 0, sad: 0, hold: 0, over: 0, lean: 0 };
     this.bones = {};
     for (const node of model.getDescendants(false)) {
@@ -257,6 +285,13 @@ export class PlayerAnimator {
 
   startHeader() { this.jump = JUMP_TIME; }
 
+  /** kind: 'finta' (paso lateral) o 'ruleta' (giro completo). */
+  startSkill(kind, side) {
+    this.skill = SKILL_TIME;
+    this.skillKind = kind;
+    this.skillSide = side;
+  }
+
   /** state: { speed, forward, turn, sliding, diveSide, holding, overhead, celebrating, sad } */
   update(dt, state) {
     if (!this.ready) return;
@@ -274,6 +309,7 @@ export class PlayerAnimator {
     ease('lean', clamp(state.turn || 0, -1, 1), 7);
     this.kick = Math.max(0, this.kick - dt);
     this.jump = Math.max(0, this.jump - dt);
+    this.skill = Math.max(0, this.skill - dt);
     this.time += dt;
     // La zancada se alarga con la velocidad, así el pie no patina
     const back = (state.forward ?? 1) < -0.3;
@@ -355,6 +391,23 @@ export class PlayerAnimator {
       to('head', [14, 0, 0], k);
       lean -= 9 * RAD * k;
       air = mix(air, 0, k);
+    }
+    let spin = 0;
+    if (this.skill > 0) {
+      const t = 1 - this.skill / SKILL_TIME;
+      const k = Math.sin(Math.min(1, t * 1.15) * Math.PI);
+      if (this.skillKind === 'ruleta') {
+        spin = this.skillSide * Math.PI * 2 * t * t * (3 - 2 * t);
+        to('armL', [-10, 0, 62], k); to('armR', [-10, 0, -62], k);
+        to('legR', [-34, 0, -4], k * 0.8); to('shinR', [40, 0, 0], k * 0.8);
+      } else {
+        // Cuerpo a un lado, salida al otro
+        const s = this.skillSide;
+        roll += s * 20 * RAD * Math.sin(t * Math.PI * 2);
+        to('chest', [6, -s * 26, 0], k);
+        to(s > 0 ? 'legL' : 'legR', [-22, 0, s * 30], k); to(s > 0 ? 'shinL' : 'shinR', [26, 0, 0], k);
+        to('armL', [-16, 0, 46], k); to('armR', [-16, 0, -46], k);
+      }
     }
     let lift = 0;
     if (this.jump > 0) {
@@ -442,6 +495,7 @@ export class PlayerAnimator {
     const grounded = (1 - drop) * (1 - d);
     this.pivot.position.y = ground * grounded + air + lift - drop * 0.3 * this.scale;
     this.pivot.rotation.x = lean;
+    this.pivot.rotation.y = spin;
     this.pivot.rotation.z = roll;
   }
 }

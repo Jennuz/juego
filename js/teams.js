@@ -39,7 +39,7 @@ export const TEAMS = [
     id: 'brasas', name: 'BRASAS', color: '#ff4b33', tag: 'PRESIÓN ALTA', hue: 6, sat: 1, val: 0.95,
     kit: { shirt: '#dd2418', trim: '#1a1a1a', shorts: '#1a1a1a', socks: '#dd2418', number: '#ffffff', pattern: 'stripes', boots: '#ffd23e' },
     fans: ['#e03020', '#1c1c1c', '#e03020', '#f2f2f2'],
-    style: { press: 2, line: 8 }
+    style: { press: 2, line: 4 }
   },
   {
     id: 'titanio', name: 'TITANIO', color: '#d8b45a', tag: 'EL CAMPEÓN', hue: 210, sat: 0.06, val: 1.15, bonus: 0.4,

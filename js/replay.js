@@ -30,7 +30,7 @@ export class Replay {
       const p = a.ent.glbPivot;
       v.push(r.position.x, r.position.z, r.rotation.y);
       if (!p) continue;
-      v.push(p.position.y, p.rotation.x, p.rotation.z);
+      v.push(p.position.y, p.rotation.x, p.rotation.y, p.rotation.z);
       const b = a.ent.animator.bones;
       for (const [bone, axis] of a.ent.animator.tracks || TRACKS) v.push(b[bone].rotation[axis]);
     }
@@ -80,6 +80,7 @@ export class Replay {
       if (!p || i >= a.v.length) continue;
       p.position.y = next();
       p.rotation.x = next();
+      p.rotation.y = turn();
       p.rotation.z = next();
       const bones = g.ent.animator.bones;
       for (const [bone, axis] of g.ent.animator.tracks || TRACKS) bones[bone].rotation[axis] = next();

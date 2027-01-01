@@ -21,7 +21,13 @@ export class TouchControls {
       }
     });
 
-    this._initJoystick('padAim', 'stickAim', 38, (vec, active) => {
+    this.onSkill = null; // toque rápido en el joystick derecho
+    let touched = 0;
+    let flick = { x: 0, y: 0 };
+    this._initJoystick('padAim', 'stickAim', 38, (vec, active, phase) => {
+      if (phase === 'down') touched = performance.now();
+      if (phase === 'up' && performance.now() - touched < 230 && this.onSkill) this.onSkill(flick);
+      flick = { x: vec.x, y: vec.y };
       this.aim.x = vec.x;
       this.aim.y = vec.y;
       this.aim.active = active;
@@ -37,7 +43,7 @@ export class TouchControls {
     const stick = document.getElementById(stickId);
     let activePointerId = null;
 
-    const updateStick = (e) => {
+    const updateStick = (e, phase) => {
       const rect = pad.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
@@ -64,13 +70,13 @@ export class TouchControls {
       }
 
       stick.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
-      callback({ x: nx, y: ny }, isActive);
+      callback({ x: nx, y: ny }, isActive, phase);
     };
 
-    const resetStick = () => {
+    const resetStick = (phase) => {
       activePointerId = null;
       stick.style.transform = 'translate(-50%, -50%)';
-      callback({ x: 0, y: 0 }, false);
+      callback({ x: 0, y: 0 }, false, phase);
     };
 
     pad.addEventListener('pointerdown', (e) => {
@@ -78,7 +84,7 @@ export class TouchControls {
       e.preventDefault();
       activePointerId = e.pointerId;
       pad.setPointerCapture(activePointerId);
-      updateStick(e);
+      updateStick(e, 'down');
     });
 
     pad.addEventListener('pointermove', (e) => {
@@ -89,7 +95,7 @@ export class TouchControls {
     });
 
     pad.addEventListener('pointerup', (e) => {
-      if (e.pointerId === activePointerId) resetStick();
+      if (e.pointerId === activePointerId) resetStick('up');
     });
 
     pad.addEventListener('pointercancel', (e) => {
@@ -122,6 +128,7 @@ export class TouchControls {
       } else if (e.code.startsWith('Shift')) { this.sprintKey = true; this._syncSprint(); }
       else if (e.repeat) return;
       else if (e.code === 'KeyJ' || e.code === 'KeyZ') this.onPass && this.onPass();
+      else if (e.code === 'KeyL' || e.code === 'KeyC') this.onSkill && this.onSkill({ x: 0, y: 0 });
       else if (e.code === 'KeyK' || e.code === 'KeyX' || e.code === 'Space') {
         e.preventDefault();
         if (this.onShoot) this.onShoot();
