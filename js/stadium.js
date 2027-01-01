@@ -1,6 +1,7 @@
 // Estadio: césped, líneas, arcos, vallas, gradas, público, techo y cielo.
 // Todo es geometría generada por código y se dibuja en pocas llamadas.
 
+import { SKY_SIZE, paintSky } from './sky.js';
 import { BOX_DEPTH, BOX_HALF, CIRCLE, GOAL_H, GOAL_HALF, HALF_L, HALF_W, SMALL_DEPTH, SMALL_HALF, SPOT } from './pitch.js';
 import { Benches, Flags, banners, crowdMotion } from './fans.js';
 
@@ -17,19 +18,19 @@ const UP_RISE = 0.66;
 // Ambiente según la hora: cielo, niebla, luz general, luz principal y brillo de las gradas
 const TIMES = {
   dia: {
-    sky: ['#2f6fae', '#7fb2d8', '#d3e4ec', '#a9c3cf'], fog: [0.7, 0.82, 0.88], stands: 1, lamps: 0,
+    sky: ['#1f62ad', '#5d9fd6', '#cfe3ee', '#a9c3cf'], cloud: '#ffffff', shade: '#a9bccb', cover: 0.5, solid: 0.92, glow: '#fffbe8', halo: 0.5, disc: 0.9992, low: 0.5, fog: [0.7, 0.82, 0.88], stands: 1, lamps: 0,
     hemi: [0.95, 0.94, 0.98, 1], ground: [0.14, 0.28, 0.18], sun: [2, 1, 0.95, 0.85], dir: [0.45, -1, -0.35], contrast: 1.12
   },
   tarde: {
-    sky: ['#3b3f78', '#b0688a', '#ffb070', '#7a5a5c'], fog: [0.72, 0.5, 0.46], stands: 0.8, lamps: 0.55,
+    sky: ['#3a5288', '#a98a9a', '#ffbe80', '#7a5a5c'], cloud: '#ffd2a0', shade: '#8d6a78', cover: 0.56, solid: 0.9, glow: '#fff0c4', halo: 1, disc: 0.9988, low: 0.3, fog: [0.72, 0.5, 0.46], stands: 0.8, lamps: 0.55,
     hemi: [0.95, 1, 0.92, 0.9], ground: [0.26, 0.22, 0.2], sun: [2.7, 1, 0.8, 0.58], dir: [0.8, -1, -0.3], contrast: 1.18
   },
   lluvia: {
-    sky: ['#39434d', '#5c6870', '#7f8b90', '#55605f'], fog: [0.42, 0.48, 0.51], stands: 0.62, lamps: 0.8,
+    sky: ['#39434d', '#5c6870', '#7f8b90', '#55605f'], cloud: '#7f8a91', shade: '#56616a', cover: 0.8, haze: 0.55, solid: 0.95, low: 0.5, disc: 1, fog: [0.42, 0.48, 0.51], stands: 0.62, lamps: 0.8,
     hemi: [1.0, 0.9, 0.96, 1], ground: [0.14, 0.2, 0.18], sun: [1.45, 0.92, 0.97, 1], dir: [0.3, -1, -0.28], contrast: 1.16, rain: true
   },
   noche: {
-    sky: ['#03060f', '#070d1d', '#131c33', '#0a0f1a'], fog: [0.05, 0.07, 0.12], stands: 0.55, lamps: 1,
+    sky: ['#03060f', '#070d1d', '#131c33', '#0a0f1a'], cloud: '#2c3a58', shade: '#101829', cover: 0.44, solid: 0.7, stars: true, glow: '#e8eefc', halo: 0.16, disc: 0.9994, low: 0.42, fog: [0.05, 0.07, 0.12], stands: 0.55, lamps: 1,
     hemi: [0.62, 0.8, 0.88, 1], ground: [0.08, 0.16, 0.12], sun: [2.35, 0.94, 0.98, 1], dir: [0.3, -1, -0.28], contrast: 1.22
   }
 };
@@ -92,11 +93,7 @@ export class Stadium {
     if (this.timeName === name) return;
     this.timeName = name;
     const scene = this.scene;
-    const ctx = this.skyTex.getContext();
-    const g = ctx.createLinearGradient(0, 0, 0, 256);
-    [0, 0.38, 0.52, 1].forEach((at, i) => g.addColorStop(at, t.sky[i]));
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 16, 256);
+    paintSky(this.skyTex.getContext(), t, t.dir);
     this.skyTex.update();
     scene.fogColor.set(...t.fog);
     scene.clearColor.set(...t.fog, 1);
@@ -264,15 +261,7 @@ export class Stadium {
   }
 
   _sky() {
-    const tex = this._texture('skyTex', 16, 256, (ctx, w, h) => {
-      const g = ctx.createLinearGradient(0, 0, 0, h);
-      g.addColorStop(0, '#2f6fae');
-      g.addColorStop(0.4, '#7fb2d8');
-      g.addColorStop(0.52, '#d3e4ec');
-      g.addColorStop(1, '#a9c3cf');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    });
+    const tex = this._texture('skyTex', ...SKY_SIZE, () => {}); // se pinta en setTime
     this.skyTex = tex;
     const mat = new BABYLON.StandardMaterial('skyMat', this.scene);
     mat.emissiveTexture = tex;

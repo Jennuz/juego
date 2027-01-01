@@ -669,6 +669,7 @@ export class Match {
     this.state = 'replay';
     this.game.cameraCut = true;
     this.game.ai.agents.forEach((a) => a.ent.ring.setEnabled(false));
+    this.game.effects.clear();
     document.body.classList.add('replay');
   }
 

@@ -80,7 +80,9 @@ export class Replay {
     const f = this.frames;
     const take = this.takes[this.take];
     this.seen += dt;
+    const before = this.at;
     this.at += dt * take.speed;
+    if (this.shot && before < this.shot.t && this.at >= this.shot.t) this.kicked = true;
     if (this.at >= take.to) {
       if (this.take === this.takes.length - 1) return false;
       this._take(this.take + 1);
@@ -122,6 +124,12 @@ export class Replay {
     return true;
   }
 
+  /** Velocidad de la toma: 1 es tiempo real. */
+  get speed() { return this.takes[this.take].speed; }
+
+  /** ¿Es la toma de cerca? */
+  get near() { return this.takes[this.take].kind === 'goleador'; }
+
   /** Cámara de la toma actual: { pos, look, fov, cut }. */
   camera() {
     const b = this.game.ball.position;
@@ -140,8 +148,8 @@ export class Replay {
       return { pos: V(p.x + this.side * 3.6, 1.15, p.z + ahead), look: V(p.x, 0.95, p.z), fov: 0.62, cut };
     }
     if (kind === 'arco') {
-      // Detrás de la red, mirando cómo se viene
-      const pos = V(-this.side * 1.6, 2.1, line + this.end * 3.4);
+      // Dentro del arco, arriba en un rincón, mirando cómo se viene
+      const pos = V(-this.side * 2.9, 1.95, line + this.end * 0.9);
       return { pos, look: V(b.x * 0.9, Math.max(0.7, b.y * 0.8), b.z), fov: zoom(pos, 5.5), cut };
     }
     if (kind === 'palo') {

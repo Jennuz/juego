@@ -4,6 +4,7 @@ import { RobotAnimator } from './animator.js';
 import { GameAudio } from './audio.js';
 import { Match } from './match.js';
 import { Replay } from './replay.js';
+import { Cinema, Effects } from './effects.js';
 import { HOME_NAME, nameOf, recolor, setNames } from './teams.js';
 import { PlayerFactory, REFEREE, homeKitFor, lookOf } from './players.js';
 import { RADIUS, addCurl, aim, curlSpin, step, turn } from './ball.js';
@@ -77,6 +78,8 @@ export class FootballGame {
     this._buildSpots();
     this.audio = new GameAudio();
     this.replay = new Replay(this);
+    this.effects = new Effects(this);
+    this.cinema = new Cinema(this.scene, this.camera);
     this.comment = new Commentary(this);
     this.match = new Match(this, this.audio);
 
@@ -462,6 +465,8 @@ export class FootballGame {
     if (type === 'shot') { this.lastShooter = agent; this.replay.mark(agent); }
     else if (type === 'passCompleted' || type === 'turnover') this.lastShooter = null;
     if (type === 'kick') {
+      const power = Math.hypot(this.ballVel.x, this.ballVel.z);
+      if (power > 15 && this.ball.position.y < 0.5) this.effects.turf(this.ball.position.x, this.ball.position.z, this.ballVel.x * 0.12, this.ballVel.z * 0.12, 9);
       if (agent.ent.animator) {
         const b = this.ball.position;
         const yaw = agent.ent.root.rotation.y;
@@ -477,12 +482,13 @@ export class FootballGame {
       return;
     }
     if (type === 'dive') {
+      if (extra.kind === 'vuelo') this.effects.turfLater(0.6, agent, 12);
       if (agent.ent.animator && agent.ent.animator.startSave) agent.ent.animator.startSave(extra.kind, extra.side, extra.y);
       return;
     }
     if (type === 'clash') {
       const anim = agent.ent.animator;
-      if (anim && anim.startTrip) { if (extra.hard) anim.startFall('manos'); else anim.startTrip(extra.side); }
+      if (anim && anim.startTrip) { if (extra.hard) { anim.startFall('manos'); this.effects.turfLater(0.3, agent, 8); } else anim.startTrip(extra.side); }
       if (!this.demo) this.audio.tackle();
       return;
     }
@@ -535,6 +541,7 @@ export class FootballGame {
       if (!home) this.audio.boo();
       const fallen = extra.victim.ent.animator;
       if (fallen && fallen.startFall) fallen.startFall();
+      this.effects.turfLater(0.3, extra.victim, 10);
       const what = extra.penalty ? '¡PENAL!' : 'FALTA';
       this.say(`${what} · ${home ? 'PARA EL RIVAL' : 'A TU FAVOR'}`);
       if (extra.card) {
@@ -1262,6 +1269,8 @@ export class FootballGame {
     // Si la desvió un defensor, el gol es de quien remató
     const shooter = this.lastShooter && (this.lastShooter.team.name === 'home') === byHome ? this.lastShooter : null;
     this.match.goal(byHome, mine ? touch : shooter);
+    const kit = byHome ? homeKitFor(this.club ? this.club.kit : 0, this.rival.kit) : this.rival.kit;
+    this.effects.goal(byHome, Math.sign(this.ball.position.z), [kit.shirt, kit.trim], mine ? touch : shooter);
     this.ai.owner = null;
   }
 
@@ -1269,6 +1278,9 @@ export class FootballGame {
     if (this.match.state === 'replay') {
       if (!this.replay.step(dt)) this.match.endReplay();
       this.stadium.update(dt);
+      const b = this.ball.position;
+      if (this.replay.kicked) { this.replay.kicked = false; if (b.y < 0.6) this.effects.turf(b.x, b.z, 0, this.replay.end * 2, 16); }
+      this.effects.update(dt * this.replay.speed);
       this._updateCamera(dt);
       return;
     }
@@ -1300,6 +1312,7 @@ export class FootballGame {
     this._updateRingsAndLegs();
     this._animate(dt);
     this.stadium.update(dt);
+    this.effects.update(dt);
     if (!this.demo) {
       const near = Math.max(0, (Math.abs(this.ball.position.z) - 22) / 28);
       this.audio.setExcitement(Math.min(1, near));
@@ -1515,6 +1528,8 @@ export class FootballGame {
       this.camera.fov = view.fov;
       if (view.cut) this.cameraCut = true;
     }
+    const film = this.match.state === 'replay' && !this.light && !this.slow;
+    this.cinema.use(film, film ? BABYLON.Vector3.Distance(pos, look) : 0, film && this.replay.near ? 1 : 0);
     if (this.match.state === 'intro') {
       ({ pos, look } = this.match.introCamera());
       rate = 60;
