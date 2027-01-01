@@ -3,6 +3,7 @@
 
 const BONES = ['hips', 'head', 'armL', 'foreL', 'armR', 'foreR', 'legL', 'shinL', 'legR', 'shinR'];
 const KICK_TIME = 0.38;
+const JUMP_TIME = 0.5;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export class RobotAnimator {
@@ -13,6 +14,7 @@ export class RobotAnimator {
     this.phase = Math.random() * 6;
     this.run = 0;
     this.kick = 0;
+    this.jump = 0;
     this.slide = 0;
     this.dive = 0;
     this.happy = 0;
@@ -31,6 +33,11 @@ export class RobotAnimator {
     this.kick = KICK_TIME;
   }
 
+  /** Salto para cabecear. */
+  startHeader() {
+    this.jump = JUMP_TIME;
+  }
+
   /** state: { speed, sliding, diveSide, holding, celebrating, sad } */
   update(dt, state) {
     if (!this.ready) return;
@@ -40,6 +47,7 @@ export class RobotAnimator {
     this.dive = ease(this.dive, state.diveSide || 0, state.diveSide ? 12 : 5);
     this.happy = ease(this.happy, state.celebrating ? 1 : 0, 8);
     this.kick = Math.max(0, this.kick - dt);
+    this.jump = Math.max(0, this.jump - dt);
     // Zancada corta a baja velocidad, larga al correr
     this.phase += dt * (this.run > 0.04 ? 5 + this.run * (this.longLegs ? 9 : 13) : 2);
 
@@ -74,7 +82,18 @@ export class RobotAnimator {
       armR = 0.7 * (1 - t);
       lean -= 0.14 * (1 - t);
     }
-    if (state.holding) {
+    if (this.jump > 0) {
+      const t = 1 - this.jump / JUMP_TIME;
+      lift += Math.sin((0.35 + t * 0.65) * Math.PI) * 0.5;
+      lean = -0.15 + Math.sin(t * Math.PI) * 0.4;
+      nod = 0.5 * Math.sin(t * Math.PI);
+      armL = armR = 0.5;
+      shinL = shinR = 0.7 * (1 - t);
+    }
+    if (state.overhead) {
+      armL = armR = this.longLegs ? -2.8 : -2.2;
+      fore = -0.3;
+    } else if (state.holding) {
       armL = armR = -1.15;
       fore = -0.5;
     }

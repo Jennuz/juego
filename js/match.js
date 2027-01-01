@@ -114,7 +114,7 @@ export class Match {
   }
 
   _newStats() {
-    const side = () => ({ shots: 0, saves: 0, passes: 0, good: 0, time: 0 });
+    const side = () => ({ shots: 0, saves: 0, passes: 0, good: 0, corners: 0, time: 0 });
     this.stats = { home: side(), away: side() };
   }
 
@@ -127,7 +127,8 @@ export class Match {
       [`${poss}%`, 'POSESIÓN', `${100 - poss}%`],
       [home.shots, 'TIROS', away.shots],
       [acc(home), 'PASES BUENOS', acc(away)],
-      [home.saves, 'ATAJADAS', away.saves]
+      [home.saves, 'ATAJADAS', away.saves],
+      [home.corners, 'CÓRNERS', away.corners]
     ];
     return rows.map(([a, n, b]) => `<div><b>${a}</b><span>${n}</span><b>${b}</b></div>`).join('');
   }
@@ -181,6 +182,7 @@ export class Match {
 
   pause() {
     if (this.state !== 'play' && this.state !== 'goal') return;
+    this.game.cancelCharge();
     this.before = this.state;
     this.state = 'paused';
     this._show('PAUSA', `LOCAL ${this.game.scoreHome} — ${this.game.scoreAway} VISITA`, 'SEGUIR', false);
@@ -233,11 +235,12 @@ export class Match {
     }
   }
 
-  onEvent(type, agent) {
+  onEvent(type, agent, extra) {
     if (this.state !== 'play') return;
     const s = this.stats[agent.team.name];
     if (type === 'shot') s.shots += 1;
     else if (type === 'save') s.saves += 1;
+    else if (type === 'out' && extra === 'corner') s.corners += 1;
     else if (type === 'pass') s.passes += 1;
     else if (type === 'passCompleted') s.good += 1;
   }
