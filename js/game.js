@@ -480,14 +480,23 @@ export class FootballGame {
         const b = this.ball.position;
         const yaw = agent.ent.root.rotation.y;
         const side = (b.x - agent.pos.x) * Math.cos(yaw) - (b.z - agent.pos.z) * Math.sin(yaw);
-        agent.ent.animator.startKick({ power: Math.hypot(this.ballVel.x, this.ballVel.z), high: b.y > 0.62 && !agent.holding, left: side < -0.14 });
+        agent.ent.animator.startKick({ power: Math.hypot(this.ballVel.x, this.ballVel.z), high: b.y > 0.62 && !agent.holding, up: this.ballVel.y, left: side < -0.14 });
       }
       if (!this.demo) this.audio.kick(Math.hypot(this.ballVel.x, this.ballVel.z));
       return;
     }
     if (type === 'header') {
-      if (agent.ent.animator) agent.ent.animator.startHeader();
-      if (!this.demo) { this.audio.kick(9); this.comment.tell('cabeza', { j: this.nameOf(agent) }); }
+      const anim = agent.ent.animator;
+      if (extra && anim && anim.startStunt) { anim.startStunt(extra); this.effects.turfLater(0.4, agent, 10); } else if (anim) anim.startHeader();
+      if (!this.demo) { this.audio.kick(extra ? 15 : 9); this.comment.tell(extra || 'cabeza', { j: this.nameOf(agent) }, !!extra); }
+      return;
+    }
+    if (type === 'throw') {
+      if (agent.ent.animator && agent.ent.animator.startThrow) agent.ent.animator.startThrow();
+      return;
+    }
+    if (type === 'control') {
+      if (agent.ent.animator && agent.ent.animator.startTrap) agent.ent.animator.startTrap(extra);
       return;
     }
     if (type === 'dive') {
@@ -503,7 +512,7 @@ export class FootballGame {
     }
     if (type === 'tackle' && extra) {
       const anim = extra.victim.ent.animator;
-      if (anim && anim.startTrip) { if (extra.slide && !extra.victim.user) anim.startFall('manos'); else anim.startTrip(Math.random() < 0.5 ? 1 : -1); }
+      if (anim && anim.startTrip) { if (extra.slide && !extra.victim.user) anim.startFall('manos'); else anim.startTrip(Math.random() < 0.5 ? 1 : -1, true); }
     }
     if (type === 'chest') {
       if (agent.ent.animator && agent.ent.animator.startChest) agent.ent.animator.startChest();
@@ -1440,7 +1449,7 @@ export class FootballGame {
     let maxSpeed = sprint ? (hasBall ? 10.9 : 11.4) : (hasBall ? 6.7 : 7.0);
     if (this.club) maxSpeed *= 1 + this.club.levels.speed * 0.012;
     maxSpeed *= this.ai.pace(u);
-    if (u.stun > 0) maxSpeed *= 0.25;
+    if (u.stun > 0) maxSpeed *= u.floor > 0 ? 0.05 : 0.25;
     let desired = move.scale(maxSpeed);
     if (u.skillTime > 0) desired = new BABYLON.Vector3(u.skillDir.x, 0, u.skillDir.z).scale(9.6);
     if (u.sliding > 0) {
@@ -1453,7 +1462,7 @@ export class FootballGame {
     pos.z = BABYLON.Scalar.Clamp(pos.z + this.playerVel.z * dt, -this.fieldHalfL, this.fieldHalfL);
 
     const speed = Math.hypot(this.playerVel.x, this.playerVel.z);
-    if (speed > 0.35 && u.sliding <= 0) {
+    if (speed > 0.35 && u.sliding <= 0 && !(u.floor > 0)) {
       const yaw = Math.atan2(this.playerVel.x, this.playerVel.z);
       const rot = this.player.rotation;
       rot.y += Math.atan2(Math.sin(yaw - rot.y), Math.cos(yaw - rot.y)) * Math.min(1, dt * 18);

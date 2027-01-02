@@ -1,4 +1,5 @@
-// Movimientos grabados a personas reales (Universidad Carnegie Mellon, ver assets/motion/LICENSE.txt).
+// Movimientos: grabados a personas reales (Universidad Carnegie Mellon) y de Gameplay Football.
+// Ver assets/motion/LICENSE.txt.
 // Aquí se leen y se mezclan; PlayerAnimator les suma los gestos de cada jugada.
 
 export const BONES = [
@@ -14,11 +15,10 @@ export const clips = {};
 export let stand = 1.13; // altura de la cadera de pie, en largos de pierna
 
 export async function loadMotion(url) {
-  if (clips.walk) return;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   const data = await res.json();
-  stand = data.stand;
+  if (data.stand) stand = data.stand;
   for (const [name, c] of Object.entries(data.clips)) {
     const bytes = Uint8Array.from(atob(c.q), (ch) => ch.charCodeAt(0));
     const raw = new Int16Array(bytes.buffer);

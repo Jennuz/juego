@@ -156,9 +156,10 @@ export class PlayerFactory {
   async load() {
     const root = URL_OF('');
     const pictures = ['kit-detail', 'scalp', 'beard', ...BODIES.map((b) => `skin-${b}`)];
-    const [images, , ...bodies] = await Promise.all([
+    const [images, , , ...bodies] = await Promise.all([
       Promise.all(pictures.map((f) => retry(() => loadImage(URL_OF(`${f}.webp`))))),
-      retry(() => loadMotion(new URL('../assets/motion/moves.json', import.meta.url).href)),
+      retry(() => clips.walk || loadMotion(new URL('../assets/motion/moves.json', import.meta.url).href)),
+      retry(() => clips.shoot || loadMotion(new URL('../assets/motion/football.json', import.meta.url).href)),
       ...BODIES.map((b) => retry(() => BABYLON.SceneLoader.LoadAssetContainerAsync(root, `player-${b}.glb`, this.scene)))
     ]);
     this.images = Object.fromEntries(pictures.map((f, i) => [f, images[i]]));
@@ -320,7 +321,12 @@ export class PlayerFactory {
 
 // ---------- animación
 
-const KICK_TIME = 0.46;
+// Cada golpeo: [grabación, cuadros antes del contacto, cuánto dura]
+const KICKS = { tiro: ['shoot', -1, 0.4], carrera: ['drive', -0.5, 0.4], pase: ['pass', 0, 0.34], toque: ['touch', 1, 0.22], largo: ['long', 1, 0.3], volea: ['volley', 2, 0.36] };
+// Remates que terminan en el suelo: [grabación, cuadros antes del contacto, cómo se levanta, cuánto tarda en levantarse]
+const STUNTS = { palomita: ['dive', 3, 'rise', 1.25], chilena: ['bicycle', 3, 'upback', 0.85] };
+const THROW_TIME = 0.3;
+const TRAPS = { suelo: ['trap', 0.24], rodilla: ['knee', 0.16] };
 const JUMP_TIME = 0.68;
 /** Caídas: cuánto dura cada una. */
 const FALLS = { rueda: 1.75, espejo: 1.75, plancha: 2.1, manos: 1.35 };
@@ -379,6 +385,10 @@ export class PlayerAnimator {
     this.skill = 0;
     this.fall = 0;
     this.trip = 0;
+    this.toss = 0;
+    this.trap = 0;
+    this.slideAt = -1;
+    this.stunt = null;
     this.save = null;
     this.w = { move: 0, run: 0, slide: 0, back: 0, side: 0, shove: 0, happy: 0, sad: 0, hold: 0, over: 0, lean: 0, push: 0, look: 0, sign: 0 };
     this.bones = {};
@@ -404,12 +414,25 @@ export class PlayerAnimator {
     this.soles = Math.min(...['L', 'R'].map((s) => footLevel(flat, s, b[`leg${s}`].position, this.thigh, this.shank)));
   }
 
-  /** how: { power, high, left } según cómo sale el balón y de qué lado estaba. */
+  /** how: { power, high, left, up } según cómo sale el balón y de qué lado estaba. */
   startKick(how = {}) {
-    this.kickKind = how.high ? 'volea' : how.power < 17 ? 'pase' : 'tiro';
+    const running = this.lastSpeed > 4.5;
+    const kind = how.high ? 'volea' : how.power > 19 ? (running ? 'carrera' : 'tiro')
+      : how.up > 5 ? 'largo' : how.power > 17 ? 'tiro' : running ? 'toque' : 'pase';
+    this.kickMove = KICKS[kind];
     this.kickLeft = !!how.left;
-    this.kick = KICK_TIME;
+    this.kick = this.kickMove[2];
+    this.trap = 0;
   }
+
+  /** Remate espectacular: 'palomita' (de cabeza, en el aire) o 'chilena'. */
+  startStunt(kind) { this.stunt = { kind, t: 0 }; }
+
+  /** Saque de banda: los brazos acompañan el balón. */
+  startThrow() { this.toss = THROW_TIME; }
+
+  /** Recibe el balón: lo amortigua con el pie ('suelo') o con la rodilla. */
+  startTrap(kind) { this.trapKind = kind; this.trap = TRAPS[kind][1]; }
 
   /** Baja el balón con el pecho. */
   startChest() { this.chest = CHEST_TIME; }
@@ -427,7 +450,7 @@ export class PlayerAnimator {
   }
 
   /** Un golpe lo desequilibra sin llegar a botarlo. side: hacia dónde se va (1 = su derecha). */
-  startTrip(side) { this.trip = TRIP_TIME; this.tripSide = side; }
+  startTrip(side, deep) { this.trip = TRIP_TIME; this.tripSide = side; this.tripDeep = deep; }
 
   /** Atajada. kind: 'vuelo', 'abajo', 'pies', 'pecho' o 'arriba'; side: 1 = su derecha; y: altura del balón. */
   startSave(kind, side, y) { this.save = { kind, s: side || 1, y, t: 0, one: Math.random() < 0.4 }; }
@@ -456,7 +479,6 @@ export class PlayerAnimator {
     ease('run', clamp((v - 1.8) / 5.5, 0, 1), 8);
     ease('back', (state.forward ?? 1) < -0.35 ? 1 : 0, 8);
     ease('side', Math.abs(state.side || 0) > 0.6 && v < 7 ? Math.sign(state.side) : 0, 8);
-    ease('slide', state.sliding ? 1 : 0, state.sliding ? 18 : 6);
     ease('shove', state.shove || 0, 9);
     ease('happy', state.celebrating ? 1 : 0, 6);
     ease('sad', state.sad ? 1 : 0, 3);
@@ -469,6 +491,23 @@ export class PlayerAnimator {
     ease('look', state.look || 0, 6);
     ease('sign', state.sign ? 1 : 0, 9);
     if (state.sign) this.signKind = state.sign;
+    // La barrida cae, se desliza mientras dura y luego se levanta
+    const slide = clips.slide;
+    if (state.sliding && !this.wasSliding) this.slideAt = 1;
+    this.wasSliding = !!state.sliding;
+    if (this.slideAt >= 0) {
+      this.slideAt += dt * slide.fps * (state.sliding ? 1 : 1.25);
+      if (state.sliding) this.slideAt = Math.min(this.slideAt, 15);
+      if (this.slideAt >= slide.n - 1) this.slideAt = -1;
+    }
+    w.slide = this.slideAt < 0 ? 0 : Math.min(1, (this.slideAt - 1) / 2.5, (slide.n - 1 - this.slideAt) / 5);
+    this.toss = Math.max(0, this.toss - dt);
+    this.trap = Math.max(0, this.trap - dt);
+    if (this.stunt) {
+      const [name, lead, , up] = STUNTS[this.stunt.kind];
+      const c = clips[name];
+      if ((this.stunt.t += dt) > (c.n - 1 - c.hit + lead) / c.fps + up) this.stunt = null;
+    }
     this.chest = Math.max(0, this.chest - dt);
     this.kick = Math.max(0, this.kick - dt);
     this.jump = Math.max(0, this.jump - dt);
@@ -551,58 +590,22 @@ export class PlayerAnimator {
     }
 
     const to = (n, a, k) => poseTo(p, n, a, k);
-    // Igual que `to`, pero en espejo cuando se le pega con la zurda
-    const to2 = (n, a, k) => {
-      if (!this.kickLeft) { to(n, a, k); return; }
-      const m = n.endsWith('R') ? `${n.slice(0, -1)}L` : n.endsWith('L') ? `${n.slice(0, -1)}R` : n;
-      to(m, [a[0], -a[1], -a[2]], k);
-    };
-    if (this.kick > 0 && this.kickKind === 'pase') {
-      // Pase con el borde interno: movimiento corto y pie abierto
-      const t = 1 - this.kick / KICK_TIME;
-      const k = Math.min(1, (1 - t) * 3);
-      to2('legR', [keys([[0, 16], [0.25, -24], [0.5, -40], [1, -12]], t), -38, -8], k);
-      to2('shinR', [keys([[0, 42], [0.25, 20], [0.5, 10], [1, 16]], t), 0, 0], k);
-      to2('footR', [-6, 0, 0], k);
-      to2('legL', [keys([[0, -10], [1, 2]], t), 0, 3], k);
-      to2('shinL', [18, 0, 0], k);
-      to2('armL', [keys([[0, 18], [0.5, -26], [1, -8]], t), 0, 30], k);
-      to2('armR', [keys([[0, -8], [0.5, 22], [1, 6]], t), 0, -24], k);
-      to2('chest', [4, keys([[0, -10], [0.5, 12], [1, 0]], t), 0], k);
-      air = mix(air, 0, k);
-    } else if (this.kick > 0 && this.kickKind === 'volea') {
-      // Volea: cuerpo inclinado y pierna extendida por el costado
-      const t = 1 - this.kick / KICK_TIME;
-      const k = Math.min(1, (1 - t) * 3);
-      to2('legR', [keys([[0, 10], [0.25, -52], [0.5, -84], [1, -20]], t), 0, -40], k);
-      to2('shinR', [keys([[0, 88], [0.25, 18], [0.5, 2], [1, 24]], t), 0, 0], k);
-      to2('footR', [32, 0, 0], k);
-      to2('shinL', [20, 0, 0], k);
-      to2('armL', [-20, 0, 78], k);
-      to2('armR', [24, 0, -52], k);
-      to2('chest', [0, keys([[0, -24], [0.5, 28], [1, 0]], t), 0], k);
-      roll += (this.kickLeft ? -1 : 1) * 20 * RAD * k;
-      lean -= 8 * RAD * k;
-      air = mix(air, 0, k);
-    } else if (this.kick > 0) {
-      const t = 1 - this.kick / KICK_TIME;
-      const k = Math.min(1, (1 - t) * 3.2);
-      // El balón ya salió: la pierna pasa por el golpe enseguida y acompaña
-      to2('legR', [keys([[0, 22], [0.2, -38], [0.48, -82], [1, -20]], t), 0, -6], k);
-      to2('shinR', [keys([[0, 92], [0.2, 30], [0.4, 4], [1, 30]], t), 0, 0], k);
-      to2('footR', [32, 0, 0], k);
-      to2('legL', [keys([[0, -14], [0.4, 6], [1, 4]], t), 0, 4], k);
-      to2('shinL', [keys([[0, 26], [0.5, 14], [1, 10]], t), 0, 0], k);
-      to2('armL', [keys([[0, 40], [0.45, -62], [1, -20]], t), 0, 48], k);
-      to2('foreL', [-28, 0, 0], k);
-      to2('armR', [keys([[0, -20], [0.45, 48], [1, 10]], t), 0, -32], k);
-      to2('foreR', [-30, 0, 0], k);
-      // La cadera abre y cierra el golpe; el brazo contrario equilibra
-      to2('hips', [keys([[0, 2], [0.4, 4], [1, 2]], t), keys([[0, 26], [0.25, -6], [0.5, -30], [1, -6]], t), keys([[0, 7], [0.5, 9], [1, 0]], t)], k * 0.85);
-      to2('spine', [keys([[0, -3], [0.45, 14], [1, 5]], t), 0, 0], k);
-      to2('chest', [0, keys([[0, -22], [0.45, 24], [1, 0]], t), 0], k);
-      to2('head', [14, 0, 0], k);
-      lean -= 9 * RAD * k;
+    if (this.trap > 0) {
+      // Primer toque: el cuerpo cede y amortigua el balón
+      const [name, time] = TRAPS[this.trapKind];
+      const clip = clips[name];
+      const t = 1 - this.trap / time;
+      blend(p, clip, clip.hit - 1 + t * time * clip.fps, keys([[0, 0], [0.25, 0.85], [0.6, 0.7], [1, 0]], t), false, this.kickLeft);
+    }
+    if (this.kick > 0) {
+      // El balón ya salió: la grabación entra en el golpe y acompaña
+      const [name, lead, time] = this.kickMove;
+      const clip = clips[name];
+      const t = 1 - this.kick / time;
+      const k = Math.min(1, 0.45 + t * time * 9, (1 - t) * time * 7);
+      blend(p, clip, clip.hit - lead + t * time * clip.fps, k, false, (clip.foot === 'L') !== this.kickLeft);
+      lean *= 1 - k;
+      roll *= 1 - k;
       air = mix(air, 0, k);
     }
     if (this.chest > 0) {
@@ -658,18 +661,10 @@ export class PlayerAnimator {
       to('foreL', [-44, 0, 0], k); to('foreR', [-44, 0, 0], k);
       to('spine', [-9, 0, 0], k); to('legL', [-12, 0, 0], k); to('legR', [10, 0, 0], k);
     }
-    let drop = 0;
-    if (w.slide > 0.01) {
-      const k = w.slide;
-      to('hips', [0, 0, 0], k);
-      to('legR', [-20, 0, -4], k); to('shinR', [6, 0, 0], k); to('footR', [8, 0, 0], k);
-      to('legL', [-22, 0, 34], k); to('shinL', [104, 0, 0], k); to('footL', [30, 0, 0], k);
-      to('armL', [52, 0, 34], k); to('foreL', [-12, 0, 0], k);
-      to('armR', [-30, 0, -46], k); to('foreR', [-34, 0, 0], k);
-      to('spine', [26, 0, 0], k); to('chest', [14, 0, 0], k); to('head', [16, 0, 0], k);
-      lean = mix(lean, -68 * RAD, k);
-      roll = mix(roll, 14 * RAD, k);
-      drop = k;
+    if (this.toss > 0) {
+      const clip = clips.throw;
+      const t = 1 - this.toss / THROW_TIME;
+      blend(p, clip, clip.hit - 1 + t * (clip.n - clip.hit), Math.min(1, 0.5 + t * 4, (1 - t) * 3), false);
     }
     if (Math.abs(w.shove) > 0.02) {
       // Hombro con hombro: se carga contra el rival y abre el brazo para cubrir
@@ -686,12 +681,16 @@ export class PlayerAnimator {
       const t = 1 - this.trip / TRIP_TIME;
       const k = Math.sin(Math.min(1, t * 1.6) * Math.PI * 0.5) * (1 - t) * 1.5;
       const s = this.tripSide;
-      poseAdd(p, 'spine', 22 * k, 0, s * 14 * k);
-      poseAdd(p, 'head', -16 * k, 0, 0);
-      to('armL', [-38, 0, 74], Math.min(1, k)); to('armR', [-38, 0, -74], Math.min(1, k));
-      to('foreL', [-30, 0, 0], Math.min(1, k)); to('foreR', [-30, 0, 0], Math.min(1, k));
-      roll -= s * 10 * RAD * k;
-      lean += 7 * RAD * k;
+      // Trastabilla y casi apoya las manos en el pasto
+      if (this.tripDeep) blend(p, clips.stumble, 2 + t * (clips.stumble.n - 3), keys([[0, 0], [0.15, 0.9], [0.65, 0.8], [1, 0]], t), false, s < 0);
+      else {
+        poseAdd(p, 'spine', 22 * k, 0, s * 14 * k);
+        poseAdd(p, 'head', -16 * k, 0, 0);
+        to('armL', [-38, 0, 74], Math.min(1, k)); to('armR', [-38, 0, -74], Math.min(1, k));
+        to('foreL', [-30, 0, 0], Math.min(1, k)); to('foreR', [-30, 0, 0], Math.min(1, k));
+        roll -= s * 10 * RAD * k;
+        lean += 7 * RAD * k;
+      }
     }
     if (w.happy > 0.01) {
       const k = w.happy;
@@ -726,9 +725,15 @@ export class PlayerAnimator {
     }
     if (w.sad > 0.01) {
       const k = w.sad;
-      to('head', [34, 0, 0], k); to('spine', [10, 0, 0], k);
-      to('armL', [6, 0, 34], k); to('armR', [6, 0, -34], k);
-      to('foreL', [-62, -58, 0], k); to('foreR', [-62, 58, 0], k);
+      if (this.party % 2) {
+        // Se toma la cara con las manos
+        const { grief } = clips;
+        blend(p, grief, 20 + Math.sin(this.time * 1.5) * 9, k * (1 - move * 0.6), false);
+      } else {
+        to('head', [34, 0, 0], k); to('spine', [10, 0, 0], k);
+        to('armL', [6, 0, 34], k); to('armR', [6, 0, -34], k);
+        to('foreL', [-62, -58, 0], k); to('foreR', [-62, 58, 0], k);
+      }
     }
 
     if (w.sign > 0.01) {
@@ -759,6 +764,21 @@ export class PlayerAnimator {
       // Tendido, el cuerpo tiene grosor
       return (h - stand) * legs + Math.max(0, 0.55 - h) * 0.2;
     };
+    if (w.slide > 0) {
+      level = play(clips.slide, this.slideAt, w.slide);
+      down = w.slide;
+    }
+    if (this.stunt) {
+      // Vuela, remata, cae y se levanta
+      const { t, kind } = this.stunt;
+      const [name, lead, up, upTime] = STUNTS[kind];
+      const clip = clips[name];
+      const land = (clip.n - 1 - clip.hit + lead) / clip.fps;
+      down = keys([[0, 0.5], [0.07, 1], [land + upTime - 0.18, 1], [land + upTime, 0]], t);
+      level = play(clip, clip.hit - lead + t * clip.fps, down);
+      const rising = clamp((t - land) / 0.16, 0, 1);
+      if (rising > 0) level = mix(level, play(clips[up], clamp((t - land) / upTime, 0, 1) * (clips[up].n - 2), down * rising), rising);
+    }
     if (this.fall > 0) {
       const t = 1 - this.fall / FALLS[this.fallKind];
       down = keys([[0, 0], [0.08, 1], [0.86, 1], [1, 0]], t);
@@ -771,12 +791,12 @@ export class PlayerAnimator {
         const clip = clips.rise;
         const hands = this.fallKind === 'manos';
         const from = hands ? 11 : 0;
-        const land = hands ? 0.26 : 0.24;
-        down = keys([[0, 0], [land, 1], [0.88, 1], [1, 0]], t);
-        const rest = hands ? 0.34 : 0.42;
-        level = play(clip, mix(from, clip.n - 2, clamp((t - rest) / (1 - rest), 0, 1)), down);
-        const arms = keys([[0, 0], [land * 0.5, 0.9], [land, 0]], t);
-        to('armL', [-95, 0, 22], arms); to('armR', [-95, 0, -22], arms);
+        const drop = hands ? clips.knees : clips.crash;
+        down = keys([[0, 0], [0.06, 1], [0.88, 1], [1, 0]], t);
+        const rest = hands ? 0.34 : 0.4;
+        level = play(drop, Math.min(mix(hands ? 1 : 2, hands ? 16 : drop.n - 1, t / rest), drop.n - 1), down);
+        const rising = clamp((t - rest + 0.06) / 0.1, 0, 1);
+        if (rising > 0) level = mix(level, play(clip, mix(from, clip.n - 2, clamp((t - rest) / (1 - rest), 0, 1)), down * rising), rising);
       }
     }
     if (this.save) {
@@ -823,13 +843,8 @@ export class PlayerAnimator {
         down = k;
         if (kind === 'abajo') {
           // Una rodilla al pasto y las manos por delante del balón
-          to('hips', [22, 0, 0], k);
-          to(`leg${far}`, [-112, 0, s * 12], k); to(`shin${far}`, [104, 0, 0], k); to(`foot${far}`, [-4, 0, 0], k);
-          to(`leg${near}`, [-42, 0, -s * 14], k); to(`shin${near}`, [122, 0, 0], k); to(`foot${near}`, [40, 0, 0], k);
-          to('spine', [30, 0, 0], k); to('chest', [16, 0, 0], k); to('head', [-14, 0, 0], k);
-          to('armL', [-58, 0, 4], k * free); to('armR', [-58, 0, -4], k * free);
-          to('foreL', [-12, 0, 0], k * free); to('foreR', [-12, 0, 0], k * free);
-          level = 0.5 - H0;
+          const clip = clips.pickup;
+          level = play(clip, 1 + Math.max(0, t - 0.1) / (end - 0.1) * (clip.n - 2), k, s < 0);
         } else if (kind === 'pies') {
           // Achica abriendo la pierna, con los brazos anchos
           to('hips', [6, 0, 0], k);
@@ -877,10 +892,7 @@ export class PlayerAnimator {
       footLevel(p, 'R', this.bones.legR.position, this.thigh, this.shank)
     );
     const ground = (this.soles - feet) * this.scale;
-    const grounded = 1 - drop;
-    this.pivot.position.y = mix(ground * grounded + air * grounded + lift, level, down);
-    // En la barrida se desliza sobre el muslo
-    if (drop > 0) this.pivot.position.y += drop * (0.2 - Math.cos(lean) * this.hip) * this.scale;
+    this.pivot.position.y = mix(ground + air + lift, level, down);
     this.pivot.rotation.x = lean;
     this.pivot.rotation.y = spin;
     this.pivot.rotation.z = roll;

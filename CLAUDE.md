@@ -47,7 +47,8 @@ Juego de fútbol 3D para el navegador, 6 contra 6, en español. La meta es que s
 - Comentarios y textos en español, al estilo del código que ya existe.
 - Lo guardado vive en `localStorage`, con claves `fm-…`. La cámara usa `fm-view` y la versión usa `fm-version` (`telefono` o `pc`).
 - `game.playerLook` es la opción de futbolistas o robots; `game.look` es hacia dónde mira la cámara. No los confundas.
-- Los movimientos son de la Universidad Carnegie Mellon: conserva `assets/motion/LICENSE.txt`.
+- Los movimientos son de la Universidad Carnegie Mellon (`moves.json`: correr, caer, levantarse) y de Gameplay Football (`football.json`: tiros, pases, barrida, chilena, palomita). Conserva `assets/motion/LICENSE.txt`.
+- Para sumar movimientos de fútbol, usa `tools/make-football-moves.py`.
 
 ## Probar
 

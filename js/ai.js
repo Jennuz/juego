@@ -178,7 +178,7 @@ export class MatchAI {
       a.spot = null;
     }
     const team = this[teamName];
-    for (const a of this.agents) { a.holding = false; a.sliding = 0; a.diveSide = 0; a.plan = null; a.boxSpot = null; a.skillTime = a.skillCd = 0; a.wall = false; a.dive = null; a.down = a.shove = 0; a.saving = false; }
+    for (const a of this.agents) { a.holding = false; a.sliding = 0; a.diveSide = 0; a.plan = null; a.boxSpot = null; a.skillTime = a.skillCd = 0; a.wall = false; a.dive = null; a.down = a.floor = a.shove = 0; a.saving = false; }
     const lead = (t) => t.agents.find((a) => a.role === 'MF') || t.agents.find((a) => a.role !== 'GK');
     const taker = lead(team);
     if (this.home.human) this.setUser(lead(this.home));
@@ -197,6 +197,7 @@ export class MatchAI {
     this.out = null; // balón fuera, a la espera del saque
     this.restart = null; // saque listo para hacerse
     this.airBall = false; // centro o pase alto que se puede cabecear
+    this.dip = null; // quien espera que baje un centro para tirarse en palomita
     this.duel = null; // lanzamiento de la tanda de penales
     this._spin(0); // efecto del balón
     this.ahead = null; // quiénes estaban adelantados cuando salió el último pase
@@ -421,6 +422,7 @@ export class MatchAI {
       a.tackleCd = Math.max(0, a.tackleCd - dt);
       a.stun = Math.max(0, a.stun - dt);
       a.down = Math.max(0, (a.down || 0) - dt);
+      a.floor = Math.max(0, (a.floor || 0) - dt); // tendido: no gira ni corre
       a.shove = 0;
       a.skillTime = this.owner === a ? Math.max(0, a.skillTime - dt) : 0;
       a.skillCd = Math.max(0, a.skillCd - dt);
@@ -499,7 +501,7 @@ export class MatchAI {
       a.noControl = a.stun = a.sliding = a.diveSide = a.skillTime = 0;
       a.holding = a.wall = false;
       a.boxSpot = a.dive = null;
-      a.down = 0;
+      a.down = a.floor = 0;
       a.saving = false;
     });
     keeper.pos.x = 0;
@@ -755,6 +757,8 @@ export class MatchAI {
       return;
     }
     const chest = this.ball.y > 1;
+    const height = this.ball.y;
+    const calm = speed > 6 && best.role !== 'GK' && hyp(best.vel, { x: 0, z: 0 }) < 4.5;
     this._setOwner(best);
     if (chest && this.owner === best) {
       // Lo baja con el pecho
@@ -762,6 +766,8 @@ export class MatchAI {
       this.ballVel.z = best.vel.z;
       this.ballVel.y = -1;
       this.onEvent('chest', best);
+    } else if (calm && this.owner === best) {
+      this.onEvent('control', best, height > 0.5 ? 'rodilla' : 'suelo');
     }
   }
 
@@ -782,7 +788,23 @@ export class MatchAI {
   /** Balón alto al alcance de la cabeza: remate, despeje o bajada. */
   _tryHeader() {
     const y = this.ball.y;
+    if (this.dip && (y < 1.15 || this.ballVel.y > 0 || this.dip.stun > 0)) this.dip = null;
     if (y < 1.15 || y > 2.5) return false;
+    // Alguien dejó que bajara para tirarse en palomita
+    if (!this.dip && !this.dipSeen && y > 1.7 && this.ballVel.y < -1.5) {
+      this.dipSeen = true;
+      this.dip = this._diver();
+    }
+    if (this.dip && y > 1.5) {
+      // Se lanza hacia donde va a bajar
+      const { pos, vel } = this.dip;
+      const d = hyp(pos, this.dipAt) || 1;
+      vel.x = ((this.dipAt.x - pos.x) / d) * Math.min(8, d * 8);
+      vel.z = ((this.dipAt.z - pos.z) / d) * Math.min(8, d * 8);
+      return false;
+    }
+    const diver = this.dip && hyp(this.dip.pos, this.ball) < 2.1 ? this.dip : null;
+    this.dip = null;
     let best = null;
     let bestD = Infinity;
     for (const a of this.agents) {
@@ -797,6 +819,7 @@ export class MatchAI {
       const score = d + Math.random() * 0.6 - (au < -28 ? 0.25 : 0);
       if (score < bestD) { bestD = score; best = a; }
     }
+    if (diver) best = diver;
     if (!best) return false;
     if (this.ahead && this.ahead.who.has(best)) { this._offside(best); return true; }
     this.ahead = null;
@@ -817,7 +840,10 @@ export class MatchAI {
       v.x = Math.sin(ang) * power;
       v.z = Math.cos(ang) * power;
       v.y = 0.5 + Math.random() * 3.6;
-      this._kicked(best, 'header');
+      const stunt = diver ? 'palomita' : this._stunt(best, ang, y, toGoal);
+      if (diver) { best.vel.x = Math.sin(ang) * 5; best.vel.z = Math.cos(ang) * 5; best.ent.root.rotation.y = ang; }
+      this._kicked(best, 'header', stunt);
+      if (stunt) best.stun = best.floor = stunt === 'palomita' ? 1.45 : 1.15;
       this.onEvent('shot', best);
       return true;
     }
@@ -836,6 +862,31 @@ export class MatchAI {
     this.lastTouch = best;
     this.onEvent('header', best);
     return true;
+  }
+
+  /** Atacante que puede tirarse de cabeza donde el centro baja a media altura. */
+  _diver() {
+    const v = this.ballVel;
+    const t = (v.y + Math.sqrt(v.y * v.y + 2 * GRAVITY * (this.ball.y - 1.45))) / GRAVITY;
+    const at = { x: this.ball.x + v.x * t, z: this.ball.z + v.z * t };
+    const team = this.lastTeam;
+    if (!team || Math.random() < 0.4 || this._nearest(at, team.rival.agents) < 0.9) return null;
+    for (const a of team.agents) {
+      if (a.role === 'GK' || a.stun > 0 || a.noControl > 0 || (this.ahead && this.ahead.who.has(a))) continue;
+      const d = hyp(a.pos, at);
+      if (d < 2.9 && Math.hypot(at.x, HALF_L - at.z * team.dir) < 14) { this.dipAt = at; return a; }
+    }
+    return null;
+  }
+
+  /** Un remate de área puede salir de palomita o de chilena, según cómo llega el cuerpo. */
+  _stunt(a, ang, y, toGoal) {
+    const yaw = a.ent.root.rotation.y;
+    const facing = Math.cos(ang - yaw);
+    const speed = Math.hypot(a.vel.x, a.vel.z);
+    if (y < 1.6 && facing > 0.75 && speed > 3.5) return 'palomita';
+    if (y > 1.5 && facing < -0.55 && toGoal < 14 && speed < 4.5 && Math.random() < 0.3) return 'chilena';
+    return null;
   }
 
   // ---------- Saques ----------
@@ -1093,6 +1144,7 @@ export class MatchAI {
       victim.noControl = 0.7;
       const slide = a.sliding > 0;
       victim.stun = victim.user ? 0 : slide ? 0.9 : 0.35;
+      if (slide) victim.floor = victim.stun;
       this.onEvent('tackle', a, { victim, slide });
       this._setOwner(a);
       if (a.role === 'GK') a.holding = this._inBox(a.team, a.pos);
@@ -1486,7 +1538,7 @@ export class MatchAI {
     this.onEvent('pass', from, pass.mate);
   }
 
-  _kicked(a, how = 'kick') {
+  _kicked(a, how = 'kick', extra = null) {
     const who = new Set(a.team.agents.filter((b) => b !== a && this._isAhead(b)));
     this.ahead = who.size ? { who, line: this._offsideLine(a.team) } : null;
     this.goalkick = false;
@@ -1496,11 +1548,13 @@ export class MatchAI {
     if (this.duel) this.duel.kicked = true;
     this.restart = null;
     this.airBall = false;
+    this.dip = null;
+    this.dipSeen = false;
     this.owner = null;
     this.receiver = null;
     this.lastTeam = a.team;
     this.lastTouch = a;
-    this.onEvent(how, a);
+    this.onEvent(how, a, extra);
     a.noControl = 0.5;
     a.holding = false;
     a.spot = null;
@@ -1762,7 +1816,7 @@ export class MatchAI {
     const dz = target.z - a.pos.z;
     const d = Math.hypot(dx, dz);
     let max = a.role === 'GK' ? speed : speed * a.team.skill.speed * this.pace(a);
-    if (a.stun > 0) max *= 0.25;
+    if (a.stun > 0) max *= a.floor > 0 ? 0.05 : 0.25;
     if (a.down > 0 && a.down < 1.1 && !a.dive) max *= 0.3; // en el suelo no se corre
     // Frena al llegar para no oscilar sobre el objetivo
     const want = d > stop ? Math.min(max, (d - stop) * 5 + 0.4) : 0;
@@ -1784,7 +1838,7 @@ export class MatchAI {
       : Math.atan2(a.vel.x, a.vel.z);
     const rot = a.ent.root.rotation;
     const diff = Math.atan2(Math.sin(yaw - rot.y), Math.cos(yaw - rot.y));
-    if (this.owner !== a || !lookAtBall) rot.y += diff * Math.min(1, dt * 11);
+    if ((this.owner !== a || !lookAtBall) && !(a.floor > 0)) rot.y += diff * Math.min(1, dt * 11);
   }
 
   /** Forcejeo corriendo a la par, o choque que desequilibra al más liviano. */

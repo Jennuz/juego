@@ -13,6 +13,8 @@ const LINES = {
   toque: ['¡Toca y toca {e}!', '¡Lindo juego de {e}!', '¡La hinchada canta olé!'],
   regate: ['¡Lo dejó atrás {j}!', '¡Qué regate de {j}!', '¡Magia de {j}!'],
   cabeza: ['¡Cabezazo de {j}!', '¡Gana arriba {j}!'],
+  palomita: ['¡De palomita {j}!', '¡Se tiró en palomita {j}!'],
+  chilena: ['¡CHILENA de {j}!', '¡Se colgó del aire {j}, de chilena!'],
   abre: ['¡{j} abre el marcador!', '¡Primer gol del partido: {j}!'],
   empata: ['¡{j} lo empata!', '¡Hay partido de nuevo!'],
   adelanta: ['¡{j} pone arriba a {e}!', '¡{e} pasa al frente!'],
