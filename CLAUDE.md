@@ -17,7 +17,7 @@ Juego de fútbol 3D para el navegador, 6 contra 6, en español. La meta es que s
 - **Jugadores humanos siempre.** Los robots son solo un respaldo si fallan los modelos.
 - **La versión TELÉFONO debe ser liviana** para que no se caliente: sin sombras, público quieto, pocas partículas y a 30 cuadros por segundo. Lo pesado va solo en PC.
 - Cámara lateral de inicio y atacando hacia la derecha; las vistas de atrás siguen en AJUSTES. Siempre planos amplios.
-- Botones transparentes. SPRINT funciona igual con y sin balón, y tocar la pantalla nunca hace zoom.
+- Botones transparentes. El joystick de mover aparece donde se apoya el pulgar, sigue al dedo y, empujado a fondo, corre (SPRINT no tiene botón). Se corre igual con y sin balón, y tocar la pantalla nunca hace zoom.
 - Sonido apagado de inicio.
 - Cancha (105 × 68 m), arcos y jugadores con medidas reales.
 - Que el nivel difícil sea exigente, pero no aplastante.

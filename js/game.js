@@ -90,6 +90,7 @@ export class FootballGame {
     this.comment = new Commentary(this);
     this.match = new Match(this, this.audio);
 
+    this.touch = !window.matchMedia('(hover: hover) and (pointer: fine)').matches;
     this.controls.onLost = () => { this.cancelCharge(); this.passHold = null; };
     this.controls.onPass = () => this.passDown();
     this.controls.onPassEnd = () => this.passUp();
@@ -923,7 +924,7 @@ export class FootballGame {
     return d > 42 || d < 14 ? '' : deep / d < 0.62 ? 'centro' : 'tiro';
   }
 
-  /** SPRINT en un córner o tiro libre: centro al segundo palo. Devuelve si lo usó. */
+  /** El botón extra de un córner o tiro libre (Shift en el teclado): centro al segundo palo. Devuelve si lo usó. */
   pressFarPost() {
     if (this.match.state !== 'play' || this.ai.out || !this._crossSpot()) return false;
     this.cancelCharge();
@@ -1260,7 +1261,11 @@ export class FootballGame {
       this.penShown = pen;
     }
     const cross = this._crossSpot();
-    this._label('lblSprint', cross === 'tiro' ? 'CENTRO' : cross ? '2.º PALO' : 'SPRINT');
+    this._label('lblSprint', cross === 'tiro' ? 'CENTRO' : '2.º PALO');
+    if (this.farShown !== !!cross) {
+      this.farShown = !!cross;
+      document.getElementById('btnSprint').hidden = !cross;
+    }
     this._label('lblPass', mine === 'throw' ? 'SACAR' : mine === 'corner' ? 'CORTO' : can ? 'PASE' : keeperHas ? 'PEDIR' : 'CAMBIAR');
     this._label('lblShoot', mine === 'throw' ? 'SACAR' : cross === 'centro' ? '1.er PALO' : can || keeperHas ? 'TIRO' : 'BARRIDA');
   }

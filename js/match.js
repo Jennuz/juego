@@ -22,7 +22,7 @@ const TIPS = [
   'EL FUERA DE JUEGO SE PUEDE APAGAR EN AJUSTES',
   'CON LA CÁMARA LATERAL ATACAS HACIA LA DERECHA',
   'SI UN COMPAÑERO LEVANTA LA MANO, ESTÁ LIBRE',
-  'CÓRNER: TIRO VA AL PRIMER PALO Y SPRINT AL SEGUNDO'
+  'CÓRNER: HAY UN BOTÓN PARA CADA PALO'
 ];
 const CARDS = { yellow: 'AMARILLA', red: 'ROJA DIRECTA', second: 'SEGUNDA AMARILLA' };
 const CUP_TIMES = ['dia', 'tarde', 'noche']; // la final siempre es de noche
@@ -609,7 +609,13 @@ export class Match {
     $('matchKind').textContent = this.kind;
     // Un consejo nuevo por partido, hasta verlos todos
     const tip = Number(load('fm-tip', 0)) || 0;
-    if (tip < TIPS.length) {
+    if (this.game.touch && load('fm-run-tip', '') !== 'si') {
+      setTimeout(() => {
+        if (this.state !== 'play') return;
+        save('fm-run-tip', 'si');
+        this.game.say('PARA CORRER, EMPUJA EL JOYSTICK A FONDO');
+      }, 2400);
+    } else if (tip < TIPS.length) {
       setTimeout(() => {
         if (this.state !== 'play' || this.half === 4 || this.game.ai.out || this.game.ai.restart) return;
         save('fm-tip', tip + 1);

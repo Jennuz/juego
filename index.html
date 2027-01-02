@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Football Match">
   <link rel="manifest" href="manifest.json">
-  <title>Football Match — Prototype 0.23</title>
+  <title>Football Match — Prototype 0.24</title>
   <link rel="stylesheet" href="css/main.css">
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
@@ -51,23 +51,29 @@
 
   <div class="bottom">
     <div class="pad" id="padMove">
-      <div class="pad-base"></div>
-      <div class="pad-label">MOVER</div>
-      <div class="stick" id="stickMove"></div>
+      <div class="pad-zone"></div>
+      <div class="pad-ring">
+        <div class="pad-far"></div>
+        <div class="pad-base"></div>
+        <div class="pad-label">MOVER</div>
+        <div class="stick" id="stickMove"></div>
+      </div>
     </div>
 
     <div class="right-cluster">
       <div class="actions">
         <button class="action" id="btnPass" type="button"><em>➤</em><span id="lblPass">PASE</span></button>
-        <button class="action" id="btnSprint" type="button"><em>»</em><span id="lblSprint">SPRINT</span></button>
+        <button class="action" id="btnSprint" type="button" hidden><em>➤➤</em><span id="lblSprint">2.º PALO</span></button>
         <button class="action primary" id="btnShoot" type="button"><em>⚽</em><span id="lblShoot">TIRO</span></button>
       </div>
 
       <div class="pad pad-aim" id="padAim">
-        <div class="pad-base aim-base"></div>
-        <div class="pad-label">APUNTAR</div>
-        <div class="pad-skill">REGATE</div>
-        <div class="stick aim-stick" id="stickAim"></div>
+        <div class="pad-ring">
+          <div class="pad-base aim-base"></div>
+          <div class="pad-label">APUNTAR</div>
+          <div class="pad-skill">REGATE</div>
+          <div class="stick aim-stick" id="stickAim"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -109,7 +115,7 @@
         <button class="mini-btn" id="btnNewCup" type="button" hidden>EMPEZAR DE NUEVO</button>
         <button class="mini-btn" id="btnQuit" type="button" hidden>SALIR AL MENÚ</button>
       </div>
-      <div class="version">PROTOTYPE 0.23</div>
+      <div class="version">PROTOTYPE 0.24</div>
       <p class="keys">TECLADO · WASD O FLECHAS: MOVER · J: PASE (MANTENER: POR ARRIBA) O CAMBIAR · K: TIRO (MANTENER PARA MÁS FUERZA) O BARRIDA · L: REGATE · SHIFT: SPRINT · ESC: PAUSA</p>
     </div>
   </div>
