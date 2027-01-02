@@ -20,6 +20,8 @@ Juego de fútbol 3D para el navegador, 6 contra 6, en español. La meta es que s
 - Botones transparentes. El joystick de mover aparece donde se apoya el pulgar, sigue al dedo y, empujado a fondo, corre (SPRINT no tiene botón). En su lugar está AL ESPACIO, como el triángulo de FIFA: pase al hueco con balón (mantenido, por arriba) y salida del portero sin balón. Se corre igual con y sin balón, y tocar la pantalla nunca hace zoom.
 - Sonido apagado de inicio.
 - Cancha (105 × 68 m), arcos y jugadores con medidas reales.
+- Los compañeros acompañan: corren a fondo cuando la jugada se les va, pisan el área y vuelven a defender. Si cambias `_planAttack`, `_support` o `_mark` en `js/ai.js`, mide con partidos simulados contra la versión publicada.
+- El árbitro agrega tiempo por faltas, tarjetas, cambios y goles, y nunca corta un ataque que pasó los 3/4 de cancha (`_timeUp` en `js/match.js`).
 - Que el nivel difícil sea exigente, pero no aplastante.
 - Las partidas guardadas deben seguir sirviendo. Si cambias el formato, completa los datos que falten.
 
