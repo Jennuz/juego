@@ -12,6 +12,8 @@ export class TouchControls {
 
     this.onPass = null; // al apretar PASE
     this.onPassEnd = null; // al soltarlo
+    this.onThrough = null; // al apretar AL ESPACIO
+    this.onThroughEnd = null; // al soltarlo
     this.onShoot = null; // al apretar TIRO
     this.onShootEnd = null; // al soltarlo
     this.onSprint = null; // segundo centro en un córner o tiro libre; si devuelve true, se usó
@@ -211,6 +213,7 @@ export class TouchControls {
         this._syncSprint();
       } else if (e.repeat) return;
       else if (e.code === 'KeyJ' || e.code === 'KeyZ') this.onPass && this.onPass();
+      else if (e.code === 'KeyI' || e.code === 'KeyV') this.onThrough && this.onThrough();
       else if (e.code === 'KeyL' || e.code === 'KeyC') this.onSkill && this.onSkill({ x: 0, y: 0 });
       else if (e.code === 'KeyK' || e.code === 'KeyX' || e.code === 'Space') {
         e.preventDefault();
@@ -220,11 +223,13 @@ export class TouchControls {
     window.addEventListener('keyup', (e) => {
       if (held.delete(e.code)) apply();
       else if (e.code === 'KeyJ' || e.code === 'KeyZ') this.onPassEnd && this.onPassEnd();
+      else if (e.code === 'KeyI' || e.code === 'KeyV') this.onThroughEnd && this.onThroughEnd();
       else if (['KeyK', 'KeyX', 'Space'].includes(e.code)) this.onShootEnd && this.onShootEnd();
       else if (e.code.startsWith('Shift')) { this.sprintKey = false; this._syncSprint(); }
     });
     window.addEventListener('blur', () => {
       if (held.size) { held.clear(); apply(); }
+      if (this.onThroughEnd) this.onThroughEnd();
     });
   }
 
@@ -232,6 +237,8 @@ export class TouchControls {
     const btnPass = document.getElementById('btnPass');
     const btnShoot = document.getElementById('btnShoot');
     const btnSprint = document.getElementById('btnSprint');
+    const btnThrough = document.getElementById('btnThrough');
+    if (btnThrough) this._initHold(btnThrough, () => this.onThrough && this.onThrough(), () => this.onThroughEnd && this.onThroughEnd());
 
     if (btnPass) this._initHold(btnPass, () => this.onPass && this.onPass(), () => this.onPassEnd && this.onPassEnd());
     if (btnShoot) this._initHold(btnShoot, () => this.onShoot && this.onShoot(), () => this.onShootEnd && this.onShootEnd());

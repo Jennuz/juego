@@ -344,7 +344,7 @@ button { touch-action: manipulation; }
 }
 
 /* En los penales solo quedan a la vista los controles que sirven */
-.pen-wait .right-cluster, .pen-kick :is(#btnPass, #btnSprint) { visibility: hidden; }
+.pen-wait .right-cluster, .pen-kick :is(#btnPass, #btnSprint, #btnThrough) { visibility: hidden; }
 
 #card {
   position: fixed;
@@ -579,9 +579,9 @@ button { touch-action: manipulation; }
 }
 
 .action.active { transform: scale(.92); filter: brightness(1.22); }
-#btnSprint { grid-column: 1; grid-row: 2; }
+#btnSprint, #btnThrough { grid-column: 1; grid-row: 2; }
 #btnPass { grid-column: 1; grid-row: 1; }
-#btnSprint[hidden] { display: flex; visibility: hidden; }
+:is(#btnSprint, #btnThrough)[hidden] { display: flex; visibility: hidden; }
 .action em, .action span { pointer-events: none; }
 .action em { font-style: normal; font-size: 16px; line-height: 1.1; margin-bottom: 1px; }
 
