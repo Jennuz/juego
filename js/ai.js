@@ -4,6 +4,7 @@ import { BOX_DEPTH, BOX_HALF, HALF_L, HALF_W, SPOT } from './pitch.js';
 // IA de equipo. Trabaja solo en el plano x/z y no depende de Babylon.
 // "u" es el avance de un equipo: -52,5 = su propio arco, +52,5 = arco rival.
 
+const BURST = 9.8; // carrera a un pase al espacio
 const CONTROL_DIST = 1.3;
 const ARRIVE = 9; // rapidez con la que un pase raso llega al compañero
 const THROW_LIFT = 3;
@@ -347,6 +348,87 @@ export class MatchAI {
     return true;
   }
 
+  /**
+   * Pase al espacio: el balón va por delante de un compañero, que corre a buscarlo.
+   * dir: hacia dónde apunta el usuario. Devuelve false si no hay a quién.
+   */
+  userThrough(dir, high = false) {
+    const u = this.user;
+    const ahead = u.team.dir;
+    let best = null;
+    let bestScore = -1;
+    for (const m of u.team.agents) {
+      if (m === u || m.role === 'GK' || m.stun > 0 || this._isAhead(m)) continue;
+      const near = hyp(m.pos, this.ball);
+      if (near < 3 || near > 45) continue;
+      // Carreras posibles: derecho al arco, hacia donde se apunta y siguiendo su propio impulso
+      const runs = [{ x: 0, z: ahead }, dir, { x: dir.x * 0.6, z: dir.z * 0.6 + ahead * 0.8 }, { x: -m.pos.x, z: HALF_L * ahead - m.pos.z }];
+      if (Math.hypot(m.vel.x, m.vel.z) > 3) runs.push(m.vel);
+      for (const r of runs) {
+        const len = Math.hypot(r.x, r.z);
+        if (len < 0.2 || (r.z * ahead) / len < -0.2) continue;
+        for (let lead = 5; lead <= 21; lead += 4) {
+          const target = { x: m.pos.x + (r.x / len) * lead, z: m.pos.z + (r.z / len) * lead };
+          if (Math.abs(target.x) > HALF_W - 2.5 || Math.abs(target.z) > HALF_L - 5) continue;
+          // Raso si se puede; si hay un rival en el camino, por encima
+          let pass = null;
+          for (const arrive of high ? [0] : [4, 7, 10, 0]) {
+            const p = this._evalThrough(m, target, lead, arrive);
+            p.worth = p.safety - (arrive || high ? 0 : 0.15);
+            if (!pass || p.worth > pass.worth) pass = p;
+          }
+          const dot = ((target.x - this.ball.x) * dir.x + (target.z - this.ball.z) * dir.z) / (pass.d || 1);
+          const gain = clamp((target.z - m.pos.z) * ahead, -5, 18);
+          const score = (dot < 0.5 ? -4 : 0) + dot * 2.2 + pass.worth * 3 + gain * 0.03 + this._threat(target, u.team) * 0.6 - pass.d * 0.01;
+          if (score > bestScore) { bestScore = score; best = pass; }
+        }
+      }
+    }
+    if (!best) return false;
+    this._pass(u, best, 0.012);
+    best.mate.noControl = 0;
+    best.mate.burst = 3.5;
+    this.receiverTimer = 4;
+    return true;
+  }
+
+  /**
+   * Fuerza de un pase a un punto vacío y qué tan probable es que el compañero llegue primero.
+   * arrive: rapidez con la que llega un pase raso; 0 = por arriba.
+   */
+  _evalThrough(mate, target, lead, arrive) {
+    const high = !arrive;
+    const d = hyp(this.ball, target);
+    const run = 0.25 + Math.max(0, lead - 0.8) / (BURST * mate.team.skill.speed * this.pace(mate));
+    let power;
+    let loft = 1;
+    let time;
+    if (high) {
+      loft = clamp(5.8 + (d - 15) * 0.09, 5.8, 8);
+      const air = (2 * loft) / GRAVITY;
+      power = clamp(airSpeed(Math.max(3, d - 3.5), air), 6, 32);
+      time = air + 0.25;
+    } else {
+      power = rollPower(d, arrive);
+      time = rollTime(power, d);
+    }
+    let margin = 2;
+    for (const r of mate.team.rival.agents) {
+      const speed = r.role === 'GK' ? 7.5 : 8;
+      const reach = 0.2 + Math.max(0, hyp(r.pos, target) - 1) / speed;
+      margin = Math.min(margin, reach - Math.max(run, time));
+      if (high) continue;
+      for (let f = 0.15; f < 0.95; f += 0.16) {
+        const p = { x: this.ball.x + (target.x - this.ball.x) * f, z: this.ball.z + (target.z - this.ball.z) * f };
+        margin = Math.min(margin, 0.1 + Math.max(0, hyp(r.pos, p) - 1.1) / speed - rollTime(power, d * f));
+      }
+    }
+    // Lo ideal es que balón y compañero lleguen casi juntos
+    const late = Math.max(0, run - time - 0.5);
+    const safety = clamp((margin + 0.3) / 0.8, 0, 1) * clamp(1 - late * 0.7, 0.15, 1);
+    return { mate, target, power, loft, safety, d };
+  }
+
   /** ¿El portero rival está adelantado como para picarla? */
   canChip(a) {
     const k = a.team.rival.keeper;
@@ -423,6 +505,7 @@ export class MatchAI {
       a.stun = Math.max(0, a.stun - dt);
       a.down = Math.max(0, (a.down || 0) - dt);
       a.floor = Math.max(0, (a.floor || 0) - dt); // tendido: no gira ni corre
+      a.burst = this.receiver === a ? Math.max(0, (a.burst || 0) - dt) : 0; // pica a buscar un pase al espacio
       a.shove = 0;
       a.skillTime = this.owner === a ? Math.max(0, a.skillTime - dt) : 0;
       a.skillCd = Math.max(0, a.skillCd - dt);
@@ -1136,6 +1219,7 @@ export class MatchAI {
 
   _tackle(a, victim) {
     let chance = a.sliding > 0 ? 0.72 : a.user ? 0.5 + (a.team.skill.userTackle || 0) : a.team.skill.tackle;
+    if (a.role === 'GK' && a.team.human && this.rush) chance = 0.45; // salió decidido, a los pies
     if (victim.user && victim.sprinting) chance += 0.16; // el balón va más suelto
     if (victim.carryTime < 0.35) chance *= 0.4;
     if (victim.skillTime > 0) chance *= 0.15;
@@ -1245,7 +1329,7 @@ export class MatchAI {
   }
 
   _intercept(a) {
-    const speed = (a.user ? 8.5 : 8.4 * a.team.skill.speed) * this.pace(a);
+    const speed = (a.user ? 8.5 : (a.burst > 0 ? BURST : 8.4) * a.team.skill.speed) * this.pace(a);
     // Solo se ataca por alto donde conviene cabecear; en el resto se espera que baje
     const u = a.pos.z * a.team.dir;
     const reach = this.airBall && (a.role === 'GK' || u > HALF_L - 17 || u < -28) ? 2.2 : 1.1;
@@ -1442,7 +1526,7 @@ export class MatchAI {
   }
 
   _chase(a, dt) {
-    this._moveTo(a, this._intercept(a), 8.5, dt, 0.1);
+    this._moveTo(a, this._intercept(a), a.burst > 0 ? BURST : 8.5, dt, 0.1, a.burst > 0 ? 30 : 22);
   }
 
   // ---------- Decisiones con balón ----------
@@ -1758,6 +1842,18 @@ export class MatchAI {
     }
     k.shotSeen = 0;
     k.saving = false;
+
+    // El usuario lo manda salir: va al balón sin dejar el área
+    if (k.team.human && this.rush && !this.out && !this.restart && !(this.owner && this.owner.team === k.team)) {
+      const o = this.owner;
+      const lead = clamp(hyp(k.pos, this.ball) * 0.08, 0, 0.6);
+      const to = o ? { x: this.ball.x + o.vel.x * lead, z: this.ball.z + o.vel.z * lead } : this._intercept(k);
+      if (Math.abs(this.ball.z - goalZ) < 38) {
+        const depth = clamp((to.z - goalZ) * dir, 0.5, BOX_DEPTH - 1.5);
+        this._moveTo(k, { x: clamp(to.x, -BOX_HALF + 1.5, BOX_HALF - 1.5), z: goalZ + depth * dir }, 8.6, dt, 0.1);
+        return;
+      }
+    }
 
     // Sale a por un balón suelto si llega claramente antes que los rivales
     if (!this.owner) {

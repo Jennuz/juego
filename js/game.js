@@ -92,6 +92,8 @@ export class FootballGame {
 
     this.touch = !window.matchMedia('(hover: hover) and (pointer: fine)').matches;
     this.controls.onLost = () => { this.cancelCharge(); this.passHold = null; };
+    this.controls.onThrough = () => this.throughDown();
+    this.controls.onThroughEnd = () => this.throughUp();
     this.controls.onPass = () => this.passDown();
     this.controls.onPassEnd = () => this.passUp();
     this.passHold = null;
@@ -861,8 +863,38 @@ export class FootballGame {
 
   passUp() {
     const hold = this.passHold;
+    if (!hold || hold.through) return;
     this.passHold = null;
-    if (hold && hold.agent === this.ai.user && this.ai.userCanKick()) this.pressPass();
+    if (hold.agent === this.ai.user && this.ai.userCanKick()) this.pressPass();
+  }
+
+  /** AL ESPACIO: con balón, pase al hueco (mantenido, por arriba). Sin balón, el portero sale mientras se aprieta. */
+  throughDown() {
+    if (this.match.state !== 'play' || this.ai.out || this.ai.duel || this._onSpot()) return;
+    const r = this.ai.restart;
+    const { owner, user, home } = this.ai;
+    if (r && r.taker !== user) return;
+    if ((r && r.type === 'throw') || (owner && owner !== user && owner.team === home)) { this.pressPass(); return; }
+    if (!this.ai.userCanKick()) { this.ai.rush = true; return; }
+    this.cancelCharge();
+    this.passHold = { agent: user, time: 0, through: true };
+  }
+
+  throughUp() {
+    this.ai.rush = false;
+    const hold = this.passHold;
+    if (!hold || !hold.through) return;
+    this.passHold = null;
+    if (hold.agent === this.ai.user && this.ai.userCanKick()) this._through(false);
+  }
+
+  _through(high) {
+    if (this.match.state !== 'play' || this.simTime - this.lastKickTime < 0.25) return;
+    const dir = this._kickDir();
+    if (this.ai.userThrough(dir, high)) { this.lastKickTime = this.simTime; return; }
+    // Nadie llega al hueco: pase normal
+    if (high && this.ai.userLob(dir)) { this.lastKickTime = this.simTime; return; }
+    this.pressPass();
   }
 
   _updatePassHold(dt) {
@@ -873,6 +905,7 @@ export class FootballGame {
     if (hold.time < LOB_TIME) return;
     this.passHold = null;
     if (this._onSpot()) return;
+    if (hold.through) { this._through(true); return; }
     this.lastKickTime = this.simTime;
     const dir = this._kickDir();
     if (this.ai.userLob(dir)) return;
@@ -1265,7 +1298,9 @@ export class FootballGame {
     if (this.farShown !== !!cross) {
       this.farShown = !!cross;
       document.getElementById('btnSprint').hidden = !cross;
+      document.getElementById('btnThrough').hidden = !!cross;
     }
+    this._label('lblThrough', mine === 'throw' ? 'SACAR' : can ? 'AL ESPACIO' : keeperHas ? 'PEDIR' : 'PORTERO');
     this._label('lblPass', mine === 'throw' ? 'SACAR' : mine === 'corner' ? 'CORTO' : can ? 'PASE' : keeperHas ? 'PEDIR' : 'CAMBIAR');
     this._label('lblShoot', mine === 'throw' ? 'SACAR' : cross === 'centro' ? '1.er PALO' : can || keeperHas ? 'TIRO' : 'BARRIDA');
   }
