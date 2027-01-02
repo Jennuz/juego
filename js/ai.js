@@ -5,6 +5,9 @@ import { BOX_DEPTH, BOX_HALF, HALF_L, HALF_W, SPOT } from './pitch.js';
 // "u" es el avance de un equipo: -52,5 = su propio arco, +52,5 = arco rival.
 
 const BURST = 9.8; // carrera a un pase al espacio
+const SPRINT = 9.6; // a fondo, sin balón
+const RUN = 8;
+const JOG = 5.6;
 const CONTROL_DIST = 1.3;
 const ARRIVE = 9; // rapidez con la que un pase raso llega al compañero
 const THROW_LIFT = 3;
@@ -30,7 +33,7 @@ export function skillAt(strength) {
 
 const STYLE = { line: 0, wide: 1, press: 1, pass: 0, dribble: 0, shoot: 0 };
 
-const MATES = { speed: 0.97, react: 0.28, error: 0.06, tackle: 0.4, keeper: 4.9, reach: 1.25 };
+const MATES = { speed: 1, react: 0.2, error: 0.045, tackle: 0.46, keeper: 4.9, reach: 1.25 };
 
 const PENALTY_U = HALF_L - SPOT; // punto de penal
 const FREE_RANGE = 36; // desde aquí un tiro libre se defiende con barrera
@@ -116,7 +119,7 @@ export class MatchAI {
     for (const a of this.agents) {
       if (a.role === 'GK') continue;
       const v = Math.hypot(a.vel.x, a.vel.z);
-      a.energy = rest ? Math.min(1, a.energy + dt * 0.25 / full) : Math.max(0, a.energy - dt * (v / 8) ** 2 * 1.45 / full);
+      a.energy = rest ? Math.min(1, a.energy + dt * 0.25 / full) : Math.max(0, a.energy - dt * (v / 8) ** 2 * 1.05 / full);
     }
   }
 
@@ -1370,13 +1373,18 @@ export class MatchAI {
       const order = field.slice().sort((a, b) => hyp(a.pos, this.ball) - hyp(b.pos, this.ball));
       const userPressing = order[0].user && hyp(order[0].pos, this.ball) < 6;
       const near = order.filter((a) => !a.user);
-      if (userPressing) jobs.set(near[0], 'cover');
-      else {
+      if (userPressing) {
+        // Ayuda al usuario: en campo propio le caen entre dos; más arriba, le cubre la espalda
+        const own = this.ball.z * team.dir < 0 && hyp(near[0].pos, this.ball) < 9;
+        jobs.set(near[0], own ? 'press' : 'cover');
+        if (own && near[1]) jobs.set(near[1], 'cover');
+      } else {
         jobs.set(near[0], 'press');
         if (near[1]) jobs.set(near[1], team.style.press > 1 && hyp(near[1].pos, this.ball) < pressRange(team.skill) ? 'press' : 'cover');
       }
     }
 
+    if (attacking) this._planAttack(team, bots.filter((a) => !jobs.has(a)), dt);
     const markers = attacking ? null : this._assignMarks(team, bots.filter((a) => !jobs.has(a)));
     for (const a of bots) {
       const job = jobs.get(a);
@@ -1420,39 +1428,88 @@ export class MatchAI {
     return { x: clamp(x, -31, 31), z: clamp(u, -46.5, maxU) * dir };
   }
 
+  /**
+   * Reparte los papeles del ataque: quién pisa el área, quién abre la cancha, quién se ofrece
+   * en corto y quién cuida la espalda. Cada uno deja su papel en a.slot.
+   */
+  _planAttack(team, free, dt) {
+    team.planTimer = (team.planTimer || 0) - dt;
+    if (team.planTimer > 0 && free.every((a) => a.slot !== undefined)) return;
+    team.planTimer = 0.3;
+    for (const a of team.agents) a.slot = null;
+    const o = this.owner && this.owner.team === team ? this.owner : null;
+    // Hacia dónde va la jugada, no dónde está
+    const bx = clamp(this.ball.x + (o ? o.vel.x * 0.5 : 0), -HALF_W, HALF_W);
+    const bu = (this.ball.z + (o ? o.vel.z * 0.8 : 0)) * team.dir;
+    // Si el del balón arranca, la carrera se mantiene un momento aunque suelte el pase
+    team.breaking = o && o.vel.z * team.dir > 6 && bu > -18 ? 2.5 : (team.breaking || 0) - 0.3;
+    if (bu < -28 && !(o && o.role === 'GK')) return;
+    const s = Math.sign(bx) || 1;
+    let slots;
+    if (o && o.role === 'GK') {
+      // Sale jugando: dos se abren y uno baja por el medio a pedirla
+      slots = [{ x: -20, u: -35 }, { x: 20, u: -35 }, { x: 0, u: -24 }];
+    } else if (bu > 18 && Math.abs(bx) > 11) {
+      // Por la banda: segundo palo, punto de penal, borde del área y uno atrás
+      slots = [{ x: -s * 5, u: 46, up: 1 }, { x: s * 1.5, u: 42, up: 1 }, { x: bx * 0.45, u: Math.max(bu - 7, 30) }, { x: 0, u: Math.min(bu - 22, 13), back: 1 }];
+    } else if (bu > 18) {
+      // Por el centro: uno a cada lado, uno al borde y uno atrás
+      slots = [{ x: bx + 10, u: bu + 9, up: 1 }, { x: bx - 10, u: bu + 9, up: 1 }, { x: bx - s * 7, u: bu - 6 }, { x: 0, u: Math.min(bu - 22, 13), back: 1 }];
+    } else if (team.breaking > 0 || bu > 2) {
+      // Ataque en marcha: dos pican arriba, uno se ofrece en corto y uno cubre
+      slots = [{ x: clamp(bx - s * 20, -24, 24), u: bu + 17, up: 1 }, { x: bx + (Math.abs(bx) > 14 ? -s * 4 : s * 11), u: bu + 15, up: 1 }, { x: bx - s * 9, u: bu - 3 }, { x: bx * 0.4, u: bu - 16, back: 1 }];
+    } else return; // tocando con calma, cada uno se desmarca cerca de su puesto
+    const pool = free.slice();
+    for (const q of slots) {
+      if (!pool.length) break;
+      const p = { x: clamp(q.x, -29, 29), z: clamp(q.u, -46, 47) * team.dir, up: !!q.up };
+      const cost = (a) => hyp(a.pos, p) + (q.up && a.role === 'DF' ? 12 : 0) + (q.back && a.role === 'FW' ? 14 : 0);
+      let best = pool[0];
+      for (const a of pool) if (cost(a) < cost(best)) best = a;
+      pool.splice(pool.indexOf(best), 1);
+      best.slot = p;
+    }
+  }
+
   /** Desmarque: busca cerca de su puesto un sitio libre con línea de pase. */
   _support(a, dt) {
     const { team } = a;
     a.spotTimer -= dt;
     const late = a.pos.z * team.dir > team.line; // adelantado: vuelve rápido
     if (!a.spot || a.spotTimer <= 0) {
-      a.spotTimer = 0.55 + Math.random() * 0.35;
-      const base = this._formation(a, true);
+      a.spotTimer = 0.4 + Math.random() * 0.25;
+      const base = a.slot || this._formation(a, true);
+      const wander = a.slot ? (a.slot.up ? 5 : 8) : 11;
+      const help = a.slot && !a.slot.up; // se ofrece: lo primero es que se la puedan dar
       const dir = a.team.dir;
       let best = null;
       let bestScore = -Infinity;
       for (let i = 0; i < 12; i++) {
         const p = i === 0 && a.spot ? a.spot : {
-          x: clamp(base.x + noise() * 11, -29, 29),
-          z: clamp(base.z + noise() * 11 + (a.role === 'FW' ? 3 * dir : 0), -47.5, 47.5)
+          x: clamp(base.x + noise() * wander, -29, 29),
+          z: clamp(base.z + noise() * wander + (a.role === 'FW' && !a.slot ? 3 * dir : 0), -47.5, 47.5)
         };
         // No se adelanta a la defensa: espera el pase en línea
-        if (p.z * dir > team.line - 0.7) p.z = (team.line - 0.7) * dir;
+        const limit = team.line - 0.7 + (a.slot ? 6 : 0);
+        if (p.z * dir > limit) p.z = limit * dir;
         const open = this._nearest(p, a.team.rival.agents);
         const crowd = this._nearest(p, a.team.agents, a);
         const toBall = hyp(p, this.ball);
-        let score = Math.min(open, 9) * 0.06 + this._laneClear(this.ball, p, a.team) * 0.3;
-        score += this._threat(p, a.team) * (a.role === 'DF' ? 0.2 : 0.9);
+        let score = Math.min(open, 8) * 0.085 + this._laneClear(this.ball, p, a.team) * (help ? 1 : 0.5);
+        score += this._threat(p, a.team) * (a.role === 'DF' || help ? 0.2 : 0.9);
         score -= Math.max(0, 8 - crowd) * 0.07 + Math.max(0, 7 - toBall) * 0.06;
-        score -= Math.max(0, toBall - 28) * 0.03 + hyp(p, base) * 0.018;
-        if (i === 0) score += 0.06;
+        score -= Math.max(0, toBall - 28) * 0.03 + hyp(p, base) * (!a.slot ? 0.018 : help ? 0.025 : 0.05);
+        if (i === 0) score += 0.1;
         if (score > bestScore) { bestScore = score; best = p; }
       }
       a.spot = best;
     }
-    const d = hyp(a.pos, a.spot);
-    if (a.spot.z * team.dir > team.line - 0.5) a.spot.z = (team.line - 0.7) * team.dir;
-    this._moveTo(a, a.spot, d > 9 || late ? 7.9 : 5.6, dt);
+    // Corre con la línea: avanza a medida que el balón o la defensa se lo permiten
+    const to = { x: a.spot.x, z: Math.min(a.spot.z * team.dir, team.line - 0.7) * team.dir };
+    const d = hyp(a.pos, to);
+    // Si la jugada se le va, corre a fondo para acompañarla
+    const lag = (to.z - a.pos.z) * team.dir;
+    this._moveTo(a, to, late || d > 9 || lag > 3.5 ? (team.human ? 10.5 : 8.9) : d > 3.5 ? RUN : JOG, dt);
   }
 
   _assignMarks(team, free) {
@@ -1482,10 +1539,14 @@ export class MatchAI {
       const ahead = d < 45 ? 0.35 : 0.15;
       const mx = rival.pos.x + rival.vel.x * ahead + ((goal.x - rival.pos.x) / d) * gap;
       const mz = rival.pos.z + rival.vel.z * ahead + ((goal.z - rival.pos.z) / d) * gap;
-      const w = clamp(1.15 - d / 75, a.role === 'DF' ? 0.45 : 0.35, 0.95);
+      const w = a.team.human ? clamp(1.3 - d / 75, 0.5, 0.97) : clamp(1.15 - d / 75, a.role === 'DF' ? 0.45 : 0.35, 0.95);
       target = { x: zone.x + (mx - zone.x) * w, z: zone.z + (mz - zone.z) * w };
     }
-    this._moveTo(a, target, hyp(a.pos, target) > 6 ? 8.1 : 5.6, dt);
+    // El que quedó por delante del balón vuelve a toda carrera
+    const far = hyp(a.pos, target);
+    const beaten = (a.pos.z - this.ball.z) * a.team.dir > 1 && far > 3;
+    const top = a.team.human ? SPRINT : 8.6;
+    this._moveTo(a, target, beaten || far > 7 ? top : far > (a.team.human ? 2.2 : 4.5) ? RUN : JOG, dt);
   }
 
   _press(a, dt) {
@@ -1512,21 +1573,22 @@ export class MatchAI {
       target.x = a.pos.x + side * (oz / len) * -2 + (ox / len) * 0.4;
       target.z = a.pos.z + side * (ox / len) * 2 + (oz / len) * 0.4;
     }
-    this._moveTo(a, target, 8.5, dt, 0.15);
+    this._moveTo(a, target, a.team.human ? 9.3 : 8.5, dt, 0.15);
   }
 
   _cover(a, dt) {
     const goal = { x: 0, z: -HALF_L * a.team.dir };
     const d = hyp(this.ball, goal) || 1;
     const back = Math.min(7, d * 0.45);
-    this._moveTo(a, {
+    const spot = {
       x: this.ball.x + ((goal.x - this.ball.x) / d) * back,
       z: this.ball.z + ((goal.z - this.ball.z) / d) * back
-    }, 7.9, dt);
+    };
+    this._moveTo(a, spot, !a.team.human ? 7.9 : hyp(a.pos, spot) > 5 ? SPRINT : RUN, dt);
   }
 
   _chase(a, dt) {
-    this._moveTo(a, this._intercept(a), a.burst > 0 ? BURST : 8.5, dt, 0.1, a.burst > 0 ? 30 : 22);
+    this._moveTo(a, this._intercept(a), a.burst > 0 ? BURST : a.team.human ? 9.2 : 8.5, dt, 0.1, a.burst > 0 ? 30 : 22);
   }
 
   // ---------- Decisiones con balón ----------
@@ -1781,8 +1843,16 @@ export class MatchAI {
       k.ent.root.rotation.y += Math.atan2(Math.sin(ahead), Math.cos(ahead)) * Math.min(1, dt * 7);
       k.vel.x = k.vel.z = 0;
       if (k.holdTime > 1.1 && !this.duel) {
-        const pass = this._bestPass(k);
-        if (pass && (pass.safety > 0.6 || k.holdTime > 3)) this._pass(k, pass, k.team.skill.error * 0.6);
+        // Al más libre; si no hay nadie claro, la manda larga
+        let pass = null;
+        for (const m of k.team.agents) {
+          if (m === k) continue;
+          const p = this._evalPass(k, m);
+          if (p.d < 7 || p.d > 42) continue;
+          p.score = p.safety + this._threat(p.target, k.team) * 0.4;
+          if (!pass || p.score > pass.score) pass = p;
+        }
+        if (pass && pass.safety > (k.holdTime > 2.4 ? 0.45 : 0.65)) this._pass(k, pass, k.team.skill.error * 0.6);
         else if (k.holdTime > 3) {
           this.ballVel.x = noise() * 10;
           this.ballVel.z = dir * 26;

@@ -7,6 +7,7 @@ import { League } from './league.js';
 import { HOME_KITS } from './players.js';
 import { HOME_NAME, TEAMS, teamById } from './teams.js';
 import { Bench } from './bench.js';
+import { HALF_L } from './pitch.js';
 
 const LENGTHS = [2, 4, 6]; // minutos reales de todo el partido
 const GOAL_TIME = 3.4;
@@ -428,6 +429,7 @@ export class Match {
     this._newStats();
     this.half = 1;
     this.time = 0;
+    this._newAdded();
     this.game.setScore(0, 0);
     this.game.setSquad(null);
     this.game.setDemo(true);
@@ -595,6 +597,7 @@ export class Match {
     this._newStats();
     this.half = 1;
     this.time = 0;
+    this._newAdded();
     this.game.setScore(0, 0);
     this.game.setSquad(this.mode === 'career' ? this.career.lineup() : null);
     this.game.setDemo(false);
@@ -633,6 +636,7 @@ export class Match {
     for (const a of this.game.ai.agents) a.energy = Math.min(1, a.energy + 0.15); // descanso
     this.game.ai.kickoff('away');
     this._applyChanges();
+    this._newAdded();
     this._hide();
     this.audio.whistle(1);
     this.game.say(`SEGUNDO TIEMPO · SACA ${this.foe.name}`);
@@ -666,6 +670,8 @@ export class Match {
     this.goalTimer = GOAL_TIME;
     if (this.state === 'menu') { this.goalTimer = 1.5; this.demoGoal = true; return; }
     this.state = 'goal';
+    this.lost += 0.5;
+    this.advantage = null;
     this.game.setScore(this.game.scoreHome + (byHome ? 1 : 0), this.game.scoreAway + (byHome ? 0 : 1));
     this.audio.goal(byHome);
     const now = [this.game.scoreHome, this.game.scoreAway];
@@ -812,8 +818,77 @@ export class Match {
     return r.length === 3 && r.every(Number.isFinite) ? r : [0, 0, 0];
   }
 
+  /** Minuto de juego, como se dice en la tele: 37, 45+2… */
   _minute() {
-    return Math.floor(Math.min(45, (this.time / (this.length * 30)) * 45) + (this.half - 1) * 45) + 1;
+    const min = (this.time / (this.length * 30)) * 45;
+    const base = (this.half - 1) * 45;
+    return min < 45 ? `${Math.floor(min) + base + 1}` : `${base + 45}+${Math.floor(min - 45) + 1}`;
+  }
+
+  // ---------- Tiempo agregado ----------
+
+  _newAdded() {
+    this.lost = 0; // minutos perdidos en faltas, tarjetas, cambios y goles
+    this.added = null; // minutos que agrega el árbitro; se saben al llegar a los 45
+    this.advantage = null; // ataque que se deja terminar con el tiempo cumplido
+    this.flight = 0; // segundos que lleva en el aire el último tiro
+  }
+
+  /** Equipo que va camino al gol: pasó los 3/4 de cancha, o quedó casi solo frente al portero. */
+  _attackOn() {
+    const ai = this.game.ai;
+    const stop = ai.out || ai.restart;
+    if (stop) {
+      const team = stop.team || stop.taker.team;
+      const at = stop === ai.out ? stop : ai.ball;
+      // Un córner o una falta cerca del área son parte de la jugada
+      return ['corner', 'freekick', 'penalty'].includes(stop.type) && at.z * team.dir > HALF_L / 2 ? team : null;
+    }
+    const o = ai.owner;
+    if (o && (o.holding || o.role === 'GK')) return null;
+    const team = o ? o.team : ai.lastTeam;
+    const u = ai.ball.z * team.dir;
+    if (u > HALF_L / 2) return team;
+    if (this.advantage && this.advantage.team === team && u > 0) return team;
+    const between = team.rival.agents.filter((a) => a.role !== 'GK' && a.pos.z * team.dir > u).length;
+    return o && u > 0 && between < 2 ? team : null;
+  }
+
+  /** ¿Pita el final del tiempo? Agrega lo perdido y nunca corta un ataque. */
+  _timeUp(dt) {
+    const ai = this.game.ai;
+    const halfLen = this.length * 30;
+    const minute = halfLen / 45;
+    if (this.time < halfLen) return false;
+    if (this.added === null) {
+      this.added = this.lost > 0 ? Math.min(6, Math.max(1, Math.round(this.lost))) : 0;
+      if (this.added) {
+        this.game.say(`SE AGREGA${this.added > 1 ? 'N' : ''} ${this.added} MINUTO${this.added > 1 ? 'S' : ''}`);
+        this.game.referee.sign('up', 1.5, ai.ball);
+      }
+      this._clock();
+    }
+    if (this.time < halfLen + this.added * minute) return false;
+    const stop = ai.out || ai.restart;
+    if (stop && stop.type === 'penalty') return false; // un penal siempre se alcanza a tirar
+    const team = this._attackOn();
+    if (!this.advantage && team) {
+      // Unos 2 minutos de juego, y nunca menos de 8 segundos reales
+      this.advantage = { team, left: Math.max(8, 2 * minute), gone: 0 };
+      this.game.say('EL ÁRBITRO DEJA SEGUIR LA JUGADA');
+    }
+    const adv = this.advantage;
+    if (adv && adv.left > 0) {
+      // Un rebote o un toque del rival no termina la jugada: tiene que perderla de verdad
+      adv.gone = team === adv.team ? 0 : adv.gone + dt;
+      if (!stop) adv.left -= dt;
+      if (adv.gone < 0.8) { this.flight = 0; return false; }
+    }
+    // Tampoco corta con el balón en vuelo hacia el arco
+    const { ballVel } = this.game;
+    const shot = !ai.owner && !stop && Math.hypot(ballVel.x, ballVel.z) > 15 && ballVel.z * ai.lastTeam.dir > 0 && ai.ball.z * ai.lastTeam.dir > 0;
+    this.flight += dt;
+    return !shot || this.flight > 4;
   }
 
   _clock() {
@@ -823,10 +898,10 @@ export class Match {
       return;
     }
     const halfLen = this.length * 30;
-    const min = Math.min(45, (this.time / halfLen) * 45) + (this.half - 1) * 45;
+    const min = (this.time / halfLen) * 45 + (this.half - 1) * 45;
     const m = Math.floor(min);
     const s = Math.floor((min - m) * 60);
-    const text = `${this.half}T ${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    const text = `${this.half}T ${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}${this.added ? ` +${this.added}` : ''}`;
     if (text !== this.clockText) {
       this.clockText = text;
       $('clock').textContent = text;
@@ -838,10 +913,12 @@ export class Match {
     if (type === 'duel') { this._kicked(agent.team.name === 'home', extra); return; }
     if (this.half === 4) return;
     const s = this.stats[agent.team.name];
+    if (type === 'sub') this.lost += 0.5;
     if (type === 'shot') s.shots += 1;
     else if (type === 'save') s.saves += 1;
     else if (type === 'foul') {
       s.fouls += 1;
+      this.lost += extra.card ? (extra.card === 'yellow' ? 1 : 1.5) : 0.6;
       if (extra.card === 'yellow') s.yellow += 1;
       else if (extra.card) s.red += 1;
     } else if (type === 'out' && extra === 'corner') s.corners += 1;
@@ -866,12 +943,9 @@ export class Match {
       const ai = this.game.ai;
       if (ai.owner) this.stats[ai.owner.team.name].time += dt;
       this._clock();
-      // No corta una jugada con el balón en vuelo hacia el arco
       const halfLen = this.length * 30;
       if (this.half === 2 && this.time > halfLen * 0.85 && !ai.out && !ai.restart) this.game.comment.ending(this.game.scoreHome, this.game.scoreAway);
-      const shooting = !ai.owner && Math.hypot(this.game.ballVel.x, this.game.ballVel.z) > 15;
-      const penalty = (ai.out || ai.restart || {}).type === 'penalty'; // un penal siempre se alcanza a tirar
-      if (!penalty && this.time >= halfLen && (!shooting || this.time > halfLen + 4)) {
+      if (this._timeUp(dt)) {
         if (this.half === 2) {
           if (this.mode === 'cup' && this.game.scoreHome === this.game.scoreAway) { this._shootout(); return true; }
           this._finish();
