@@ -462,6 +462,29 @@ button { touch-action: manipulation; }
   height: 116px;
 }
 
+/* El aro se mueve con el dedo; la zona de la izquierda recibe el pulgar donde caiga */
+.pad-ring { position: absolute; inset: 0; transition: transform .16s ease-out; pointer-events: none; }
+.pad.held .pad-ring { transition: none; }
+.pad-zone {
+  position: absolute;
+  left: -70px;
+  bottom: -30px;
+  width: 42vw;
+  height: 68vh;
+}
+/* Borde de afuera: hasta ahí se empuja para correr */
+.pad-far {
+  position: absolute;
+  inset: -20px;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(255,255,255,.4);
+  opacity: 0;
+  transition: opacity .12s;
+}
+.pad.held .pad-far { opacity: .55; }
+.pad.running .pad-far { opacity: 1; border: 2px solid var(--sky); }
+.pad.running .stick { border-color: #fff; background: rgba(56,189,248,.6) !important; }
+
 .pad-base {
   position: absolute;
   inset: 6px;
@@ -556,12 +579,9 @@ button { touch-action: manipulation; }
 }
 
 .action.active { transform: scale(.92); filter: brightness(1.22); }
-#btnSprint.active { border-color: var(--sky); box-shadow: 0 0 0 3px var(--sky); }
-.action.locked {
-  background: var(--sky);
-  border-color: #fff;
-  color: #06202c;
-}
+#btnSprint { grid-column: 1; grid-row: 2; }
+#btnPass { grid-column: 1; grid-row: 1; }
+#btnSprint[hidden] { display: flex; visibility: hidden; }
 .action em, .action span { pointer-events: none; }
 .action em { font-style: normal; font-size: 16px; line-height: 1.1; margin-bottom: 1px; }
 
@@ -590,8 +610,7 @@ body:not([data-buttons="solidos"]) .action {
 body:not([data-buttons="solidos"]) .action.primary { background: rgba(200,255,69,.16); border-color: rgba(200,255,69,.75); }
 body:not([data-buttons="solidos"]) .action em { opacity: .85; }
 body:not([data-buttons="solidos"]) .action.active { background: rgba(255,255,255,.3); }
-body:not([data-buttons="solidos"]) #btnSprint.locked { background: rgba(56,189,248,.45); border-color: #fff; }
-body[data-buttons="minimos"] :is(.pad, .action:not(.active):not(.locked)) { opacity: .45; }
+body[data-buttons="minimos"] :is(.pad, .action:not(.active)) { opacity: .45; }
 body:not([data-buttons="solidos"]) .topbar :is(.status, #btnPause) {
   background: rgba(5,13,11,.3);
   border-color: transparent;

@@ -7,30 +7,27 @@ export class TouchControls {
     this.move = { x: 0, y: 0 };
     this.aim = { x: 0, y: 0, active: false };
     this.sprinting = false;
-    this.sprintHold = false; // botón apretado
-    this.sprintLock = false; // fijado con un toque
+    this.sprintPush = false; // joystick empujado más allá del aro
     this.sprintKey = false; // tecla Shift
 
     this.onPass = null; // al apretar PASE
     this.onPassEnd = null; // al soltarlo
     this.onShoot = null; // al apretar TIRO
     this.onShootEnd = null; // al soltarlo
-    this.onSprint = null; // al apretar SPRINT; si devuelve true, ya se usó para otra cosa
+    this.onSprint = null; // segundo centro en un córner o tiro libre; si devuelve true, se usó
 
-    this._initJoystick('padMove', 'stickMove', 42, (vec) => {
+    // El de mover aparece donde se apoya el pulgar; empujado a fondo, corre
+    this._initJoystick('padMove', 'stickMove', { radius: 42, far: 60, floats: true }, (vec, active, phase, push) => {
       this.move.x = vec.x;
       this.move.y = vec.y;
-      // Al soltar el joystick se acaba el sprint fijado
-      clearTimeout(this.lockTimer);
-      if (!vec.x && !vec.y && this.sprintLock) {
-        this.lockTimer = setTimeout(() => { this.sprintLock = false; this._syncSprint(); }, 350);
-      }
+      this.sprintPush = push;
+      this._syncSprint();
     });
 
     this.onSkill = null; // toque rápido en el joystick derecho
     let touched = 0;
     let flick = { x: 0, y: 0 };
-    this._initJoystick('padAim', 'stickAim', 38, (vec, active, phase) => {
+    this._initJoystick('padAim', 'stickAim', { radius: 38 }, (vec, active, phase) => {
       if (phase === 'down') touched = performance.now();
       if (phase === 'up' && performance.now() - touched < 230 && this.onSkill) this.onSkill(flick);
       flick = { x: vec.x, y: vec.y };
@@ -99,52 +96,90 @@ export class TouchControls {
   releaseAll() {
     if (this.onLost) this.onLost();
     for (const h of this.holds) h.drop();
-    if (this._dropSprint) this._dropSprint();
+    this.sprintKey = false;
+    this._syncSprint();
   }
 
-  _initJoystick(padId, stickId, maxRadius, callback) {
+  /**
+   * radius: recorrido del joystick. far: desde dónde cuenta como empujado a fondo (sprint).
+   * floats: el aro nace bajo el dedo. En todos, el aro sigue al dedo si se pasa de largo.
+   */
+  _initJoystick(padId, stickId, { radius, far = 0, floats = false }, callback) {
     const pad = document.getElementById(padId);
+    const ring = pad.querySelector('.pad-ring');
     const stick = document.getElementById(stickId);
+    const leash = far ? far + 12 : radius + 14; // más lejos que esto, arrastra el aro
+    let cx = 0; // centro del aro en la pantalla
+    let cy = 0;
+    let push = false;
+
+    const home = () => {
+      const r = pad.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    };
+    // El aro nunca se sale de la pantalla ni llega al otro lado
+    const place = (x, y) => {
+      const h = home();
+      const edge = radius + 14;
+      const { innerWidth: w, innerHeight: t } = window;
+      cx = floats ? Math.max(edge, Math.min(w * 0.4, x)) : Math.max(h.x - 16, Math.min(h.x + 16, x));
+      cy = floats ? Math.max(t * 0.3, Math.min(t - edge, y)) : Math.max(h.y - 16, Math.min(h.y + 16, y));
+      ring.style.transform = `translate(${cx - h.x}px, ${cy - h.y}px)`;
+    };
+
+    // Junto al borde de la pantalla hay menos espacio: basta con empujar menos para correr
+    const roomFor = (x, y) => {
+      const wide = x < 0 ? cx / -x : Infinity;
+      const tall = y > 0 ? (window.innerHeight - cy) / y : Infinity;
+      return Math.max(radius + 4, Math.min(far, wide - 10, tall - 10));
+    };
 
     const updateStick = (e, phase) => {
-      const rect = pad.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
       let dx = e.clientX - cx;
       let dy = e.clientY - cy;
-
-      const dist = Math.hypot(dx, dy);
-      if (dist > maxRadius) {
-        dx = (dx / dist) * maxRadius;
-        dy = (dy / dist) * maxRadius;
+      let dist = Math.hypot(dx, dy);
+      if (dist > leash) {
+        const k = 1 - leash / dist;
+        place(cx + dx * k, cy + dy * k);
+        dx = e.clientX - cx;
+        dy = e.clientY - cy;
+        dist = Math.hypot(dx, dy);
       }
+      // Para dejar de correr hay que volver un poco más adentro: así no parpadea
+      const reach = far && roomFor(dx / (dist || 1), dy / (dist || 1));
+      push = far > 0 && dist > (push ? reach - 8 : reach);
 
-      const deadzone = maxRadius * 0.14;
+      const deadzone = radius * 0.14;
       let nx = 0;
       let ny = 0;
-      let isActive = false;
-
-      if (dist > deadzone) {
-        const mag = Math.min(1, (dist - deadzone) / (maxRadius - deadzone));
+      const isActive = dist > deadzone;
+      if (isActive) {
+        const mag = Math.min(1, (dist - deadzone) / (radius - deadzone));
         nx = (dx / dist) * mag;
         // En pantalla: arriba es -dy, por lo que ny=+1 significa "hacia adelante/arriba"
         ny = (-dy / dist) * mag;
-        isActive = true;
       }
-
-      stick.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
-      callback({ x: nx, y: ny }, isActive, phase);
-    };
-
-    const resetStick = (phase) => {
-      stick.style.transform = 'translate(-50%, -50%)';
-      callback({ x: 0, y: 0 }, false, phase);
+      const shown = Math.min(1, (push ? far : radius) / (dist || 1));
+      stick.style.transform = `translate(calc(-50% + ${dx * shown}px), calc(-50% + ${dy * shown}px))`;
+      callback({ x: nx, y: ny }, isActive, phase, push);
     };
 
     this._track(pad, {
-      down: (e) => updateStick(e, 'down'),
+      down: (e) => {
+        pad.classList.add('held');
+        push = false;
+        const h = home();
+        place(floats ? e.clientX : h.x, floats ? e.clientY : h.y);
+        updateStick(e, 'down');
+      },
       move: (e) => updateStick(e),
-      end: (e) => resetStick(e && e.type === 'pointerup' ? 'up' : undefined)
+      end: (e) => {
+        pad.classList.remove('held');
+        push = false;
+        ring.style.transform = '';
+        stick.style.transform = 'translate(-50%, -50%)';
+        callback({ x: 0, y: 0 }, false, e && e.type === 'pointerup' ? 'up' : undefined, false);
+      }
     });
   }
 
@@ -201,7 +236,8 @@ export class TouchControls {
     if (btnPass) this._initHold(btnPass, () => this.onPass && this.onPass(), () => this.onPassEnd && this.onPassEnd());
     if (btnShoot) this._initHold(btnShoot, () => this.onShoot && this.onShoot(), () => this.onShootEnd && this.onShootEnd());
 
-    if (btnSprint) this._initSprint(btnSprint);
+    // Solo aparece en córners y tiros libres, para el otro centro
+    if (btnSprint) this._initHold(btnSprint, () => this.onSprint && this.onSprint(), () => {});
   }
 
   /** Botón que distingue apretar y soltar: TIRO carga potencia, PASE mantenido va por arriba. */
@@ -212,42 +248,9 @@ export class TouchControls {
     });
   }
 
-  /**
-   * Mantener: corre mientras aprietas, aunque el dedo se deslice fuera del botón.
-   * Toque corto: queda fijo hasta tocar de nuevo o soltar el joystick.
-   */
-  _initSprint(btn) {
-    const TAP = 260;
-    let since = 0;
-    let wasLocked = false;
-    this._track(btn, {
-      down: () => {
-        if (this.onSprint && this.onSprint()) { since = -1e9; return; }
-        since = performance.now();
-        wasLocked = this.sprintLock;
-        this.sprintLock = false;
-        this.sprintHold = true;
-        this._syncSprint();
-      },
-      end: (e) => {
-        this.sprintHold = false;
-        const tap = !!e && e.type === 'pointerup' && performance.now() - since < TAP;
-        this.sprintLock = tap && !wasLocked;
-        this._syncSprint();
-      }
-    });
-    this._dropSprint = () => {
-      this.sprintHold = this.sprintLock = this.sprintKey = false;
-      this._syncSprint();
-    };
-  }
-
   _syncSprint() {
-    this.sprinting = this.sprintHold || this.sprintLock || this.sprintKey;
-    const btn = document.getElementById('btnSprint');
-    if (!btn) return;
-    btn.classList.toggle('active', this.sprinting);
-    btn.classList.toggle('locked', this.sprintLock);
+    this.sprinting = this.sprintPush || this.sprintKey;
+    document.getElementById('padMove').classList.toggle('running', this.sprintPush);
   }
 
   /** El navegador no debe hacer zoom ni desplazar la página mientras se juega. */
