@@ -8,3 +8,8 @@ Es de uso libre: puede copiarse, modificarse y redistribuirse sin pedir permiso
 (http://mocap.cs.cmu.edu/faqs.php). Se partió de la versión limpia que publica dm_control
 (Google DeepMind, Apache 2.0). Tomas usadas: 009_02, 016_03, 016_15, 016_35, 069_53,
 077_02, 078_29, 127_08, 127_23, 139_16 y 139_18.
+
+football.json contiene movimientos adaptados de Gameplay Football, de Bastiaan Konings Schuiling,
+tal como los publica Google Research (https://github.com/google-research/football, carpeta
+third_party/gfootball_engine), entregados al dominio público (Unlicense, https://unlicense.org).
+El repositorio que los reúne usa la licencia Apache 2.0. Los convierte tools/make-football-moves.py.
